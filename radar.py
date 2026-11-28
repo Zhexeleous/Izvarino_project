@@ -218,7 +218,7 @@ def import_search(db, run_id, records):
     return len(versions), added
 
 
-def search_studies(db, condition, phases, start, end):
+def execute_search(db, condition, phases, start, end):
     phases = list(dict.fromkeys(phases))
     allowed = {frozenset(PHASES[label]) for label in phases}
     codes = " OR ".join(sorted(set().union(*allowed)))
@@ -251,6 +251,11 @@ def search_studies(db, condition, phases, start, end):
                 (utc_now(), str(error) or type(error).__name__, run_id),
             )
         raise
+    return run_id, found, added
+
+
+def search_studies(db, condition, phases, start, end):
+    run_id, found, added = execute_search(db, condition, phases, start, end)
     return f"Поиск №{run_id}. Исследований: {found}. Новых снимков: {added}. Уже в базе: {found - added}."
 
 
@@ -459,6 +464,16 @@ def review_products(module):
         yield name or "Без названия", kind, reason
 
 
+def product_decision(reason, status, events):
+    if reason:
+        return "clarify", "Уточнить продукт: " + reason
+    if status in STOPPED:
+        return "stopped", "Проверить причину остановки исследования"
+    if events:
+        return "review", "Проверить для выпуска: экспериментальная группа и событие в периоде"
+    return "watch", "Наблюдать: указан в экспериментальной группе, требуется событие"
+
+
 def show_candidates(db, run_id):
     heading, start, end, rows = read_search_run(db, run_id)
     start, end = date.fromisoformat(start), date.fromisoformat(end)
@@ -491,15 +506,8 @@ def show_candidates(db, run_id):
         if not items:
             print("  Подходящих лекарственных вмешательств не найдено.")
         for name, kind, reason in items:
-            if reason:
-                verdict = "Уточнить продукт: " + reason
-            elif status in STOPPED:
-                verdict = "Проверить причину остановки исследования"
-            elif events:
-                verdict = "Проверить для выпуска: экспериментальная группа и событие в периоде"
-                review += 1
-            else:
-                verdict = "Наблюдать: указан в экспериментальной группе, требуется событие"
+            code, verdict = product_decision(reason, status, events)
+            review += code == "review"
             print(f"  {name} | {kind} | {verdict}")
     print(f"\nКарточек с датированным событием: {dated} из {studies} проверенных.")
     print(f"Позиций для проверки в выпуск: {review} (продукт в конкретном исследовании).")
@@ -530,10 +538,19 @@ def main():
     candidates = commands.add_parser("candidates", help="Отобрать продукты и события периода для проверки")
     candidates.add_argument("--run", required=True, type=positive_integer, metavar="N",
                             help="Номер сохранённого запуска search")
+    ui = commands.add_parser("ui", help="Открыть экспертную оценку и поиск в браузере")
+    ui.add_argument("--port", type=int, default=8765, help="Локальный порт (0 — выбрать свободный)")
+    ui.add_argument("--no-browser", action="store_true", help="Вывести адрес без открытия браузера")
     delete = commands.add_parser("delete", help="Удалить один локальный снимок по ID из команды list")
     delete.add_argument("snapshot_id", metavar="ID", help="ID в конце строки в выводе list")
     args = parser.parse_args()
 
+    if args.command == "ui":
+        if not 0 <= args.port <= 65535:
+            parser.error("Порт должен быть в диапазоне от 0 до 65535.")
+        from review_app import serve
+        serve(DATABASE, args.port, open_browser=not args.no_browser)
+        return
     if args.command == "search":
         args.condition = args.condition.strip()
         if not args.condition or args.start > args.end:

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light"><meta name="referrer" content="no-referrer">
+  <title>Экспертная оценка · Радар молекул</title>
+  <link rel="stylesheet" href="review/ui.css">
+  <script src="review/sample.js" defer></script><script src="review/state.js" defer></script><script src="review/ui.js" defer></script>
+</head>
+<body>
+  <header class="mast"><div class="mast-in">
+    <span class="brand">Радар молекул</span><span class="project">ИзвариноФарма</span>
+    <button id="exchange-open" class="plain side">Обмен файлами</button>
+  </div></header>
+  <main>
+    <div class="title-row"><h1>Экспертная оценка</h1><button id="sets-open" class="secondary">Выбрать подборку</button></div>
+    <p id="round" class="round"></p>
+    <nav class="tabs" aria-label="Разделы"><button id="cards-tab" aria-pressed="true">Карточки</button><button id="compare-tab" aria-pressed="false">Сверка оценок</button></nav>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+    <div id="workspace" class="workspace">
+      <aside><h2>Исследования</h2><div id="studies" class="studies"></div></aside>
+      <article id="study">
+        <div id="study-head"></div>
+        <div id="study-body">
+          <label class="control" for="product">Вмешательство для оценки</label><select id="product"></select>
+          <div id="facts"></div>
+          <details id="algorithm"><summary>Показать вывод радара</summary><p id="algorithm-text"></p></details>
+          <form id="assessment">
+            <h2>Ваша оценка</h2>
+            <div class="pair"><label>Ваше имя или псевдоним<input id="name" maxlength="80" required autocomplete="off"></label>
+              <label>Специализация<select id="role" required></select></label></div>
+            <div class="pair"><label>Роль вмешательства<select id="product-role" required></select></label>
+              <label>Событие в выбранном периоде<select id="event-check" required></select></label></div>
+            <label>Включить позицию в разбор для досье?<select id="decision" required></select></label>
+            <label>Основание<textarea id="reason" required rows="2" maxlength="3000" placeholder="Какой факт в источнике определил ваш выбор?"></textarea></label>
+            <label>Источник для проверки<input id="source" type="url" required maxlength="2048"></label>
+            <label>Что уточнить или какое правило изменить <span class="muted">(необязательно)</span><textarea id="gap" rows="2" maxlength="2000"></textarea></label>
+            <div class="save-row"><button class="primary" type="submit">Сохранить оценку</button><span id="saved" class="muted"></span></div>
+          </form>
+        </div>
+      </article>
+    </div>
+    <section id="comparison" hidden><div class="title-row"><h2>Сверка по вмешательствам</h2><label class="check"><input id="only-differences" type="checkbox">Только расхождения</label></div>
+      <div id="comparison-list"></div></section>
+    <noscript>Включите JavaScript в браузере, чтобы открыть карточки и сохранить оценки.</noscript>
+  </main>
+
+  <dialog id="sets-dialog"><div class="dialog-title"><h2>Подборки</h2><button class="close plain" data-close>Закрыть</button></div>
+    <label>Доступная подборка<select id="set-choice"></select></label><button id="set-select" class="primary">Открыть подборку</button>
+    <p id="server-note" class="note">Для нового поиска откройте Start-Radar.command на Mac или Start-Radar.bat на Windows. Готовую подборку можно импортировать через «Обмен файлами».</p>
+    <form id="new-search" hidden><h3>Новый поиск в ClinicalTrials.gov</h3>
+      <label>Заболевание на английском<input id="condition" value="prostate cancer" maxlength="300" required></label>
+      <div class="pair"><label>Обновления с<input id="date-from" type="date" value="2025-03-27" required></label>
+        <label>По<input id="date-to" type="date" value="2025-04-01" required></label></div>
+      <label>Фазы<select id="phases"><option value="early">I, I/II и II</option><option value="1">I</option><option value="1/2">I/II</option><option value="2">II</option><option value="2/3">II/III</option><option value="3">III</option></select></label>
+      <button id="search-btn" class="primary">Найти и открыть</button>
+    </form><p class="feedback" id="sets-msg" role="status"></p>
+  </dialog>
+  <dialog id="exchange-dialog"><div class="dialog-title"><h2>Обмен файлами</h2><button class="close plain" data-close>Закрыть</button></div>
+    <p>Скачайте JSON с этой подборкой и её сохранёнными оценками. Коллега может открыть его в своей копии радара. Повторный импорт объединяет оценки по автору и версии.</p>
+    <button class="primary" id="download">Скачать подборку и оценки</button>
+    <hr><label>Импортировать файл коллеги<input id="upload" type="file" accept=".json,application/json"></label>
+    <p id="exchange-msg" class="feedback" role="status"></p>
+  </dialog>
+</body>
+</html>
