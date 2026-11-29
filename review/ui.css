@@ -491,3 +491,9 @@ dialog hr,#new-search {
     align-items: flex-start;
   }
 }
+
+#results-panel { margin: 0 1rem 1rem; }
+#results-content { overflow-wrap: anywhere; }
+#results-content .result-row { margin: .7rem 0; padding: .65rem; border-left: 3px solid #adccc4; }
+#results-content .result-row p { margin: .25rem 0; }
+#results-content pre { white-space: pre-wrap; max-height: 22rem; overflow: auto; font-size: .8rem; }

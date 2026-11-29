@@ -77,6 +77,22 @@ class ExpertReviewTests(unittest.TestCase):
         self.assertEqual(packet["cards"], [])
         self.assertNotEqual(original["id"], packet["id"])
 
+    def test_evidence_is_bound_to_exact_snapshot_and_uses_source_values(self):
+        record = study()
+        measure = {"title": "Endpoint", "unitOfMeasure": "score",
+                   "classes": [{"categories": [{"measurements": [{"groupId":"G", "value":"0"}]}]}]}
+        record.update(hasResults=True, resultsSection={"outcomeMeasuresModule":{"outcomeMeasures":[measure]}})
+        card = self.packet(self.search(record))["cards"][0]
+        newer = self.packet(self.search(study(status="COMPLETED")))["cards"][0]
+        with closing(sqlite3.connect(self.database)) as db:
+            first = review_app.snapshot_evidence(db, A, card["hash"])
+            self.assertEqual(first["measures"], [measure])
+            self.assertIs(first["hasResults"], True)
+            self.assertIsNone(review_app.snapshot_evidence(db, A, newer["hash"])["hasResults"])
+            self.assertIsNone(review_app.snapshot_evidence(db, "NCT00000002", card["hash"]))
+            radar.delete_snapshot(db, card["hash"])
+            self.assertIsNone(review_app.snapshot_evidence(db, A, card["hash"]))
+
     def test_opening_a_new_checkout_does_not_require_a_database(self):
         self.assertEqual(review_app.saved_runs(self.database), [])
         self.assertFalse(self.database.exists())

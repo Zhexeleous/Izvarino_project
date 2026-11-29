@@ -150,9 +150,39 @@
     selectStudy(group.cards[0] || null);
     renderComparison();
   }
+  const evidenceCache = new Map((window.RADAR_SAMPLE_EVIDENCE || []).map(entry => [entry.hash, entry]));
+  function cachedEvidence(card) {
+    const raw = evidenceCache.get(card.hash) || load("results." + card.hash, null);
+    return raw ? window.RadarEvidence.validate(raw, card) : null;
+  }
+  async function openEvidence() {
+    const card = study;
+    const panel = el("results-panel");
+    if (!card || !panel.open) return;
+    const box = el("results-content");
+    box.textContent = "Загрузка таблицы…";
+    try {
+      let raw = cachedEvidence(card);
+      if (!raw) {
+        if (location.protocol === "file:") {
+          box.textContent = "Таблица этого снимка не приложена. Откройте её в локальном радаре с исходной базой и повторите экспорт.";
+          return;
+        }
+        raw = window.RadarEvidence.validate(await api("/api/evidence?nct=" + card.nct + "&hash=" + card.hash), card);
+        evidenceCache.set(card.hash, raw);
+      }
+      if (study === card && panel.open) window.RadarEvidence.render(box, raw, card, dataset.end);
+    } catch (err) {
+      if (study === card) box.textContent = "Не удалось открыть таблицу снимка. " + err.message;
+    }
+  }
+  el("results-panel").ontoggle = openEvidence;
   function selectStudy(c) {
     dirty = false;
     study = c;
+    el("results-panel").open = false;
+    el("results-panel").hidden = !c;
+    el("results-content").replaceChildren();
     renderList();
     const head = el("study-head");
     head.replaceChildren();
@@ -456,11 +486,21 @@
     const data = {
       format: "radar-experts/1",
       dataset,
-      reviews: entries
+      reviews: entries,
+      registryEvidence: dataset.cards.map(cachedEvidence).filter(Boolean)
     };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {
-      type: "application/json"
-    }));
+    let blob = new Blob([JSON.stringify(data)], {type: "application/json"});
+    let sizeNote = "";
+    if (blob.size > 25 * 1024 * 1024) {
+      delete data.registryEvidence;
+      blob = new Blob([JSON.stringify(data)], {type: "application/json"});
+      if (blob.size > 25 * 1024 * 1024) {
+        message("exchange-msg", "Подборка с оценками превышает лимит импорта 25 МБ. Выберите меньшую подборку.", true);
+        return;
+      }
+      sizeNote = " Таблицы не приложены из-за лимита импорта 25 МБ.";
+    }
+    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = "radar-review-" + dataset.id.slice(0, 8) + "-" + profile.id.slice(0, 6) + ".json";
@@ -468,7 +508,7 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-    message("exchange-msg", "Файл подготовлен. Включено оценок: " + entries.length + ".");
+    message("exchange-msg", "Файл подготовлен. Включено оценок: " + entries.length + ". Таблиц исследований: " + (data.registryEvidence || []).length + "." + sizeNote);
   };
   el("upload").onchange = async () => {
     const input = el("upload"),
@@ -479,10 +519,27 @@
       if (file.size > 25 * 1024 * 1024) throw new Error("Для импорта выберите файл размером до 25 МБ.");
       const data = JSON.parse(await file.text());
       const result = S.merge(reviews, data, sets.get(data?.dataset?.id));
+      const cards = new Map(result.dataset.cards.map(c => [c.hash, c]));
+      const attachments = data.registryEvidence ?? [];
+      if (!Array.isArray(attachments) || attachments.length > cards.size) throw new Error("Некорректный список таблиц.");
+      const imported = new Map();
+      for (const raw of attachments) {
+        const card = cards.get(raw?.hash);
+        if (!card || imported.has(raw.hash)) throw new Error("Лишняя или повторная таблица в файле.");
+        window.RadarEvidence.validate(raw, card);
+        const known = cachedEvidence(card);
+        if (known && !S.identical(known, raw)) throw new Error("Содержимое таблицы расходится с известным снимком.");
+        imported.set(card.hash, raw);
+      }
       const ok = store("dataset." + result.dataset.id, result.dataset);
       const saved = persistReviews(result.reviews);
+      let tablesSaved = true;
+      for (const [hash, raw] of imported) {
+        evidenceCache.set(hash, raw);
+        if (!store("results." + hash, raw)) tablesSaved = false;
+      }
       showDataset(result.dataset);
-      message("exchange-msg", "Добавлено или обновлено оценок: " + result.changed + "." + (ok && saved ? "" : " Доступны в этой вкладке. Скачайте общий JSON."), !ok || !saved);
+      message("exchange-msg", "Добавлено или обновлено оценок: " + result.changed + "." + (ok && saved && tablesSaved ? "" : " Доступны в этой вкладке. Скачайте общий JSON."), !ok || !saved || !tablesSaved);
     } catch (err) {
       message("exchange-msg", err.message, true);
     } finally {

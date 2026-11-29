@@ -24,6 +24,7 @@ ASSETS = {
     "/review/ui.css": ("review/ui.css", "text/css; charset=utf-8"),
     "/review/state.js": ("review/state.js", "text/javascript; charset=utf-8"),
     "/review/ui.js": ("review/ui.js", "text/javascript; charset=utf-8"),
+    "/review/evidence.js": ("review/evidence.js", "text/javascript; charset=utf-8"),
     "/review/sample.js": ("review/sample.js", "text/javascript; charset=utf-8"),
 }
 
@@ -100,6 +101,17 @@ def review_set(db, run_id):
             "fetched": fetched or "", "cards": cards, "unavailable": unavailable}
 
 
+def snapshot_evidence(db, nct, digest):
+    row = db.execute("SELECT raw_json FROM study_snapshots WHERE nct_id=? AND content_hash=?",
+                     (nct, digest)).fetchone()
+    if row is None:
+        return None
+    record = json.loads(row[0])
+    outcomes = (record.get("resultsSection") or {}).get("outcomeMeasuresModule") or {}
+    return {"nct": nct, "hash": digest, "hasResults": record.get("hasResults"),
+            "measures": outcomes.get("outcomeMeasures") or []}
+
+
 def saved_runs(database):
     if not database.exists():
         return []
@@ -136,6 +148,19 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return self.reply(200, (ROOT / filename).read_bytes(), mime)
             if url.path == "/api/runs":
                 return self.reply(200, saved_runs(self.server.database))
+            if url.path == "/api/evidence":
+                params = parse_qs(url.query)
+                nct = params.get("nct", [""])[0]
+                digest = params.get("hash", [""])[0]
+                if not re.fullmatch(r"NCT[0-9]{8}", nct) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+                    raise ValueError("Некорректный идентификатор снимка.")
+                result = None
+                if self.server.database.exists():
+                    with closing(sqlite3.connect(self.server.database)) as db:
+                        result = snapshot_evidence(db, nct, digest)
+                if result is None:
+                    return self.reply(404, {"error": "Этот снимок отсутствует в локальной базе."})
+                return self.reply(200, result)
             if url.path == "/api/run":
                 value = parse_qs(url.query).get("id", [""])[0]
                 if not re.fullmatch(r"[1-9][0-9]{0,17}", value):

@@ -5,7 +5,7 @@
   <meta name="color-scheme" content="light"><meta name="referrer" content="no-referrer">
   <title>Экспертная оценка · Радар молекул</title>
   <link rel="stylesheet" href="review/ui.css">
-  <script src="review/sample.js" defer></script><script src="review/state.js" defer></script><script src="review/ui.js" defer></script>
+  <script src="review/sample.js" defer></script><script src="review/state.js" defer></script><script src="review/evidence.js" defer></script><script src="review/ui.js" defer></script>
 </head>
 <body>
   <header class="mast"><div class="mast-in">
@@ -21,6 +21,10 @@
       <aside><h2>Исследования</h2><div id="studies" class="studies"></div></aside>
       <article id="study">
         <div id="study-head"></div>
+        <details id="results-panel" hidden>
+          <summary>Клинические результаты по группам</summary>
+          <div id="results-content" aria-live="polite"></div>
+        </details>
         <div id="study-body">
           <label class="control" for="product">Вмешательство для оценки</label><select id="product"></select>
           <div id="facts"></div>
@@ -65,7 +69,7 @@
     </form><p class="feedback" id="sets-msg" role="status"></p>
   </dialog>
   <dialog id="exchange-dialog"><div class="dialog-title"><h2>Обмен файлами</h2><button class="close plain" data-close>Закрыть</button></div>
-    <p>Скачайте JSON с этой подборкой и её сохранёнными оценками. Коллега может открыть его в своей копии радара. Повторный импорт объединяет оценки по автору и версии.</p>
+    <p>Скачайте JSON с подборкой, оценками и доступными таблицами результатов. Чтобы приложить таблицу из базы, откройте её в карточке перед экспортом. Коллега может открыть его в своей копии радара. Повторный импорт объединяет оценки по автору и версии.</p>
     <button class="primary" id="download">Скачать подборку и оценки</button>
     <hr><label>Импортировать файл коллеги<input id="upload" type="file" accept=".json,application/json"></label>
     <p id="exchange-msg" class="feedback" role="status"></p>

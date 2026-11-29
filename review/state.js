@@ -95,6 +95,7 @@
     eventChecks,
     decisions,
     key,
+    identical,
     validateSet,
     validateReview,
     webLink,
