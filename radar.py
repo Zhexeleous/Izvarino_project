@@ -19,6 +19,9 @@ from urllib.request import Request, urlopen
 
 
 DATABASE = Path(__file__).resolve().with_name("radar.sqlite3")
+MAX_SNAPSHOTS = 5000
+MAX_SAVED_SEARCHES = 50
+MAX_FAILED_SEARCHES = 10
 API = "https://clinicaltrials.gov/api/v2/studies"
 PHASES = {
     "early1": ("EARLY_PHASE1",), "1": ("PHASE1",), "1/2": ("PHASE1", "PHASE2"),
@@ -73,7 +76,53 @@ SEARCH_SCHEMA = """
         content_hash TEXT NOT NULL,
         PRIMARY KEY (run_id, nct_id)
     );
+    CREATE INDEX IF NOT EXISTS studies_by_version ON search_run_studies(nct_id, content_hash);
+    CREATE INDEX IF NOT EXISTS runs_by_status ON search_runs(status, id);
 """
+
+
+def ensure_search_schema(db):
+    for statement in SEARCH_SCHEMA.split(";"):
+        if statement.strip():
+            db.execute(statement)
+
+
+def expire_search(db, run_id):
+    db.execute("DELETE FROM search_run_studies WHERE run_id=?", (run_id,))
+    db.execute("DELETE FROM search_runs WHERE id=?", (run_id,))
+
+
+def trim_history(db, status, keep):
+    older = db.execute("SELECT id FROM search_runs WHERE status=? ORDER BY id DESC LIMIT -1 OFFSET ?",
+                       (status, keep)).fetchall()
+    for (run_id,) in older:
+        expire_search(db, run_id)
+
+
+def enforce_capacity(db, keep_snapshot_id=0):
+    """Run in the same write transaction as the new snapshot or completed search."""
+    trim_history(db, "complete", MAX_SAVED_SEARCHES)
+    trim_history(db, "failed", MAX_FAILED_SEARCHES)
+    excess = db.execute("SELECT count(*) FROM study_snapshots").fetchone()[0] - MAX_SNAPSHOTS
+    while excess > 0:
+        removed = db.execute("""
+            DELETE FROM study_snapshots WHERE id IN (
+                SELECT s.id FROM study_snapshots s
+                WHERE s.id != ? AND NOT EXISTS (
+                    SELECT 1 FROM search_run_studies m
+                    WHERE m.nct_id=s.nct_id AND m.content_hash=s.content_hash
+                ) ORDER BY s.id LIMIT ?
+            )
+        """, (keep_snapshot_id, excess)).rowcount
+        excess -= removed
+        if excess <= 0:
+            break
+        # Free whole old searches while keeping the newest result reproducible.
+        older = db.execute("SELECT min(id), max(id) FROM search_runs WHERE status='complete'").fetchone()
+        if older[0] == older[1]:
+            raise ValueError(f"Лимит базы — {MAX_SNAPSHOTS} снимков. "
+                             "Для сохранения выберите более узкий поиск или освободите место.")
+        expire_search(db, older[0])
 
 
 def utc_now():
@@ -130,7 +179,11 @@ def write_snapshot(db, nct_id, source_url, raw_json, study, fetched_at):
 
 
 def save_snapshot(db, nct_id, source_url, raw_json):
-    _, inserted = write_snapshot(db, nct_id, source_url, raw_json, json.loads(raw_json), utc_now())
+    ensure_search_schema(db)
+    digest, inserted = write_snapshot(db, nct_id, source_url, raw_json, json.loads(raw_json), utc_now())
+    current_id = db.execute("SELECT id FROM study_snapshots WHERE nct_id=? AND content_hash=?",
+                            (nct_id, digest)).fetchone()[0]
+    enforce_capacity(db, keep_snapshot_id=current_id)
     return inserted
 
 
@@ -177,6 +230,7 @@ def search_pages(first_url):
 
 
 def collect_search(records, url, allowed_phases, start, end):
+    seen = set()
     for fetched_at, studies in search_pages(url):
         for study in studies:
             protocol = study["protocolSection"]
@@ -187,6 +241,10 @@ def collect_search(records, url, allowed_phases, start, end):
                 continue
             posted = protocol["statusModule"].get("lastUpdatePostDateStruct", {}).get("date")
             if posted and start <= posted <= end:
+                seen.add(protocol["identificationModule"]["nctId"])
+                if len(seen) > MAX_SNAPSHOTS:
+                    raise ValueError(f"В одном поиске больше {MAX_SNAPSHOTS} исследований. "
+                                     "Сузьте период, заболевание или фазы.")
                 # JSON экранирует табуляцию и переводы строк внутри карточки.
                 raw_json = json.dumps(study, ensure_ascii=False, separators=(",", ":"))
                 records.write(f"{fetched_at}\t{raw_json}\n")
@@ -230,26 +288,25 @@ def execute_search(db, condition, phases, start, end):
         "query.cond": condition, "filter.advanced": filters, "format": "json",
         "pageSize": 50, "countTotal": "true",
     })
-    db.executescript(SEARCH_SCHEMA)
-    with db:
-        run_id = db.execute(
-            """INSERT INTO search_runs (
-                   condition_query, phases_json, posted_from, posted_to, query_url, started_at_utc, status
-               ) VALUES (?, ?, ?, ?, ?, ?, 'running')""",
-            (condition, json.dumps(phases), start, end, url, utc_now()),
-        ).lastrowid
+    ensure_search_schema(db)
+    started = utc_now()
+    insert_run = """INSERT INTO search_runs (
+        condition_query, phases_json, posted_from, posted_to, query_url, started_at_utc, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)"""
+    params = (condition, json.dumps(phases), start, end, url, started)
     try:
-        # Пока загружаются страницы, другие команды могут работать с основной базой.
         with TemporaryFile(mode="w+", encoding="utf-8") as records:
             collect_search(records, url, allowed, start, end)
             with db:
+                run_id = db.execute(insert_run, (*params, "running")).lastrowid
                 found, added = import_search(db, run_id, records)
+                enforce_capacity(db)
     except (Exception, KeyboardInterrupt) as error:
         with db:
-            db.execute(
-                "UPDATE search_runs SET status='failed', finished_at_utc=?, error=? WHERE id=?",
-                (utc_now(), str(error) or type(error).__name__, run_id),
-            )
+            failed_id = db.execute(insert_run, (*params, "failed")).lastrowid
+            db.execute("UPDATE search_runs SET finished_at_utc=?, error=? WHERE id=?",
+                       (utc_now(), str(error) or type(error).__name__, failed_id))
+            trim_history(db, "failed", MAX_FAILED_SEARCHES)
         raise
     return run_id, found, added
 

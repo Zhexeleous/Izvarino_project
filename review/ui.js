@@ -345,10 +345,35 @@
   function fillChoices() {
     const list = el("set-choice");
     list.replaceChildren();
-    for (const s of sets.values()) opt(list, "set-" + s.id, (s.id === sample.id ? "Пример · " : "Подборка · ") + s.condition + " · " + period(s) + " · " + s.cards.length + " иссл.");
-    runs.forEach(r => opt(list, "run-" + r.id, "Мой поиск №" + r.id + " · " + r.condition + " · " + period(r)));
-    list.value = "set-" + dataset.id;
+    for (const run of runs.slice(0, 10)) {
+      opt(list, String(run.id), "Мой поиск №" + run.id + " · " + run.condition + " · " + period(run));
+    }
+    el("search-history").hidden = !list.options.length;
   }
+  function fillLocalChoices() {
+    const list = el("local-choice");
+    list.replaceChildren();
+    const query = el("local-filter").value.trim().toLowerCase();
+    const ordered = [sample, ...[...sets.values()].filter(s => s.id !== sample.id)
+      .sort((a, b) => b.fetched.localeCompare(a.fetched))];
+    for (const s of ordered) {
+      const label = (s.id === sample.id ? "Пример · " : "") + s.condition + " · " + period(s) + " · " + s.id.slice(0, 12);
+      if (label.toLowerCase().includes(query) || s.id.includes(query)) opt(list, s.id, label);
+      if (list.options.length === 10) break;
+    }
+    if ([...list.options].some(option => option.value === dataset.id)) list.value = dataset.id;
+    el("open-local").disabled = !list.options.length;
+  }
+  el("local-filter").oninput = fillLocalChoices;
+  el("local-sets").ontoggle = () => {
+    if (el("local-sets").open) fillLocalChoices();
+  };
+  el("open-local").onclick = () => {
+    if (!confirmChange()) return;
+    showDataset(sets.get(el("local-choice").value));
+    el("sets-dialog").close();
+    tab(false);
+  };
   async function loadRuns() {
     if (!hasServer) return;
     runs = await api("/api/runs");
@@ -360,6 +385,8 @@
     showDataset(s);
   }
   el("sets-open").onclick = async () => {
+    el("local-sets").open = !hasServer;
+    if (el("local-sets").open) fillLocalChoices();
     fillChoices();
     message("sets-msg", "");
     el("sets-dialog").showModal();
@@ -373,7 +400,7 @@
     if (!confirmChange()) return;
     const value = el("set-choice").value;
     try {
-      if (value.startsWith("set-")) showDataset(sets.get(value.slice(4)));else await selectRun(value.slice(4));
+      await selectRun(value);
       el("sets-dialog").close();
       tab(false);
     } catch (err) {
@@ -470,7 +497,7 @@
       runs = result;
       hasServer = true;
       el("new-search").hidden = false;
-      el("server-note").textContent = "Поиск обращается к публичному реестру и сохраняет снимки рядом с radar.py.";
+      el("server-note").textContent = "В истории видно до 10 последних поисков. База хранит до 50 успешных поисков и 5 000 снимков. При заполнении старые данные удаляются автоматически.";
       fillChoices();
     }).catch(() => {/* Сборка также работает при обычной раздаче статических файлов. */});
   }

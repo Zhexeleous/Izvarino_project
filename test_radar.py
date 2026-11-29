@@ -75,6 +75,50 @@ class RadarTests(unittest.TestCase):
                 self.assertEqual(result, expected + [f"Показано снимков: {len(expected)} из 3"])
         self.assertEqual(self.cli("list").splitlines(), all_rows)
 
+    def test_retention_preserves_shared_versions_and_complete_recent_runs(self):
+        with patch.object(radar, "MAX_SNAPSHOTS", 2):
+            self.search({"studies": [study(A), study(B)]})
+            self.search({"studies": [study(B), study(C)]})
+            self.search({"studies": [study(B), study(C)]})
+        with self.assertRaisesRegex(ValueError, "не найден"):
+            self.cli("candidates", "--run", "1")
+        for run in ("2", "3"):
+            result = self.cli("interventions", "--run", run)
+            self.assertIn(B, result)
+            self.assertIn(C, result)
+            self.assertNotIn("отсутствует", result)
+        self.assertIn("Всего снимков в базе: 2", self.cli("list"))
+
+    def test_oversized_search_and_failed_fetch_do_not_evict_existing_data(self):
+        with patch.object(radar, "MAX_SNAPSHOTS", 1):
+            self.search({"studies": [study()]})
+            with self.assertRaisesRegex(ValueError, "Сузьте"):
+                self.search({"studies": [study(B), study(C)]})
+            with self.assertRaisesRegex(ValueError, "Лимит"):
+                self.fetch(study(B))
+        self.assertIn(A, self.cli("interventions", "--run", "1"))
+        self.assertIn("Всего снимков в базе: 1", self.cli("list"))
+
+    def test_retention_on_existing_oversized_database_and_direct_fetch(self):
+        for nct in (A, B, C):
+            self.fetch(study(nct))
+        with patch.object(radar, "MAX_SNAPSHOTS", 2):
+            self.fetch(study(A))
+            listed = self.cli("list")
+            self.assertIn(A, listed)
+            self.assertNotIn(B, listed)
+            self.assertIn("Всего снимков в базе: 2", listed)
+
+    def test_old_failed_runs_are_bounded_without_expiring_successes(self):
+        self.search({"studies": [study()]})
+        with patch.object(radar, "MAX_FAILED_SEARCHES", 2):
+            for _ in range(5):
+                with self.assertRaises(OSError):
+                    self.search(OSError("offline"))
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT id FROM search_runs ORDER BY id").fetchall(),
+                             [(1,), (5,), (6,)])
+
     def test_list_empty(self):
         self.assertEqual(self.cli("list", "--limit", "2").strip(), "Показано снимков: 0 из 0")
         self.assertEqual(self.cli("list").strip(), "Всего снимков в базе: 0")

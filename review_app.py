@@ -107,7 +107,7 @@ def saved_runs(database):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_runs'").fetchone():
             return []
         rows = db.execute("SELECT id, condition_query, posted_from, posted_to FROM search_runs "
-                          "WHERE status='complete' ORDER BY id DESC")
+                          "WHERE status='complete' ORDER BY id DESC LIMIT 10")
         return [{"id": run, "condition": condition, "start": start, "end": end} for run, condition, start, end in rows]
 
 

@@ -43,6 +43,17 @@ class ExpertReviewTests(unittest.TestCase):
         updated = self.packet(self.search(study(status="COMPLETED")))
         self.assertNotEqual(a["id"], updated["id"])
 
+    def test_recent_menu_and_storage_use_independent_limits(self):
+        for _ in range(52):
+            self.search(study())
+        self.assertEqual([row["id"] for row in review_app.saved_runs(self.database)],
+                         list(range(52, 42, -1)))
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM search_runs").fetchone()[0], 50)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM search_run_studies").fetchone()[0], 50)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM study_snapshots").fetchone()[0], 1)
+        self.assertEqual(self.packet(3)["cards"][0]["nct"], A)
+
     def test_human_can_check_products_the_cli_left_out(self):
         record = study()
         p = record["protocolSection"]

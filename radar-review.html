@@ -46,7 +46,15 @@
   </main>
 
   <dialog id="sets-dialog"><div class="dialog-title"><h2>Подборки</h2><button class="close plain" data-close>Закрыть</button></div>
-    <label>Доступная подборка<select id="set-choice"></select></label><button id="set-select" class="primary">Открыть подборку</button>
+    <div id="search-history" hidden>
+      <label>Последние поиски (до 10)<select id="set-choice"></select></label>
+      <button id="set-select" class="primary">Открыть подборку</button>
+    </div>
+    <details id="local-sets"><summary>Пример и сохранённые в браузере подборки</summary>
+      <label>Найти локальную копию<input id="local-filter" type="search" placeholder="Заболевание, дата или ID"></label>
+      <label>Локальная копия<select id="local-choice"></select></label>
+      <button id="open-local" class="secondary">Открыть локальную копию</button>
+    </details>
     <p id="server-note" class="note">Для нового поиска откройте Start-Radar.command на Mac или Start-Radar.bat на Windows. Готовую подборку можно импортировать через «Обмен файлами».</p>
     <form id="new-search" hidden><h3>Новый поиск в ClinicalTrials.gov</h3>
       <label>Заболевание на английском<input id="condition" value="prostate cancer" maxlength="300" required></label>
