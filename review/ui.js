@@ -22,25 +22,15 @@
       return false;
     }
   }
-  const freshId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
-  const profile = load("profile", null) || {
-    id: freshId(),
-    name: "",
-    role: ""
-  };
-  store("profile", profile);
   const sets = new Map();
   const sample = S.validateSet(window.RADAR_SAMPLE);
   sets.set(sample.id, sample);
-  let reviews = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (k.startsWith(prefix + "dataset.")) {
         const value = S.validateSet(JSON.parse(localStorage.getItem(k)));
         sets.set(value.id, value);
-      } else if (k.startsWith(prefix + "opinion.")) {
-        reviews.push(JSON.parse(localStorage.getItem(k)));
       }
     }
   } catch {
@@ -49,8 +39,6 @@
   let dataset = sets.get(load("active", "")) || sample;
   let study = null,
     product = null,
-    savedReview = null,
-    dirty = false,
     runs = [],
     hasServer = false;
   const element = (tag, text, cls) => {
@@ -70,15 +58,6 @@
   function opt(select, value, label) {
     select.append(new Option(label, value));
   }
-  function choices(id, all) {
-    const box = el(id);
-    opt(box, "", "Выберите вариант");
-    all.forEach(x => opt(box, x, x));
-  }
-  choices("role", S.roles);
-  choices("product-role", S.productRoles);
-  choices("event-check", S.eventChecks);
-  choices("decision", S.decisions);
   function notice(text, problem = false) {
     const n = el("notice");
     n.hidden = !text;
@@ -89,15 +68,6 @@
     el(id).textContent = text;
     el(id).classList.toggle("error", problem);
   }
-  function confirmChange() {
-    return !dirty || window.confirm("В форме есть несохранённая оценка. Перейти без сохранения?");
-  }
-  window.addEventListener("beforeunload", e => {
-    if (dirty) {
-      e.preventDefault();
-      e.returnValue = "";
-    }
-  });
   const purposes = {
     TREATMENT: "Лечение",
     SUPPORTIVE_CARE: "Поддерживающая терапия",
@@ -137,7 +107,7 @@
       title.title = c.title;
       add(btn, "small", "Фаза " + phase(c) + " · " + (statuses[c.status] || c.status));
       btn.onclick = () => {
-        if (study !== c && confirmChange()) selectStudy(c);
+        if (study !== c) selectStudy(c);
       };
     });
   }
@@ -146,9 +116,8 @@
     sets.set(group.id, group);
     store("active", group.id);
     el("round").textContent = group.condition + " · " + period(group) + " · исследований: " + group.cards.length + " · фазы поиска: " + group.phases.join(", ");
-    if (group.unavailable.length) notice("Часть исходных снимков отсутствует: " + group.unavailable.join(", "), true);else notice(durable ? "" : "Браузер ограничивает локальное сохранение. Скачайте оценки через «Обмен файлами» перед закрытием.");
+    if (group.unavailable.length) notice("Часть исходных снимков отсутствует: " + group.unavailable.join(", "), true);else notice(durable ? "" : "Браузер ограничивает локальное сохранение. Подборка доступна в этой вкладке.");
     selectStudy(group.cards[0] || null);
-    renderComparison();
   }
   const evidenceCache = new Map((window.RADAR_SAMPLE_EVIDENCE || []).map(entry => [entry.hash, entry]));
   function cachedEvidence(card) {
@@ -165,20 +134,26 @@
       let raw = cachedEvidence(card);
       if (!raw) {
         if (location.protocol === "file:") {
-          box.textContent = "Таблица этого снимка не приложена. Откройте её в локальном радаре с исходной базой и повторите экспорт.";
+          box.textContent = "Таблица этого снимка не приложена. Откройте её в локальном радаре с исходной базой.";
           return;
         }
         raw = window.RadarEvidence.validate(await api("/api/evidence?nct=" + card.nct + "&hash=" + card.hash), card);
         evidenceCache.set(card.hash, raw);
       }
-      if (study === card && panel.open) window.RadarEvidence.render(box, raw, card, dataset.end);
+      if (study === card && panel.open) {
+        const end = dataset.end;
+        const analyze = index => api("/api/qwen", {
+          method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({nct: card.nct, hash: card.hash, index, end})
+        });
+        window.RadarEvidence.render(box, raw, card, end, hasServer ? analyze : null);
+      }
     } catch (err) {
       if (study === card) box.textContent = "Не удалось открыть таблицу снимка. " + err.message;
     }
   }
   el("results-panel").ontoggle = openEvidence;
   function selectStudy(c) {
-    dirty = false;
     study = c;
     el("results-panel").open = false;
     el("results-panel").hidden = !c;
@@ -236,133 +211,12 @@
   }
   function selectProduct(p) {
     product = p;
-    dirty = false;
     el("product").value = p.id;
     showFacts();
     el("algorithm").open = false;
     el("algorithm-text").textContent = p.reason;
-    savedReview = reviews.find(r => r.set === dataset.id && r.product === p.id && r.author === profile.id) || null;
-    const v = savedReview || {};
-    for (const [id, value] of Object.entries({
-      "name": v.name || profile.name,
-      "role": v.role || profile.role,
-      "product-role": v.productRole,
-      "event-check": v.event,
-      "decision": v.decision,
-      "reason": v.note,
-      "source": v.source || sourceURL(study),
-      "gap": v.gap
-    })) {
-      el(id).value = value || "";
-    }
-    el("saved").textContent = savedReview ? "Ваша сохранённая оценка · версия " + v.revision : "";
   }
-  el("product").onchange = () => {
-    if (confirmChange()) selectProduct(study.products.find(p => p.id === el("product").value));else el("product").value = product.id;
-  };
-  el("assessment").oninput = () => {
-    dirty = true;
-    el("saved").textContent = "Есть несохранённые изменения";
-  };
-  function persistReviews(next) {
-    const old = new Map(reviews.map(r => [S.key(r), r]));
-    let success = true;
-    for (const r of next) if (old.get(S.key(r)) !== r) success = store("opinion." + S.key(r), r) && success;
-    reviews = next;
-    return success;
-  }
-  window.addEventListener("storage", e => {
-    if (!e.key || !e.key.startsWith(prefix + "opinion.") || !e.newValue) return;
-    try {
-      const updated = JSON.parse(e.newValue);
-      const id = S.key(updated),
-        previous = reviews.find(r => S.key(r) === id);
-      if (previous && previous.revision > updated.revision) return;
-      reviews = reviews.filter(r => S.key(r) !== id);
-      reviews.push(updated);
-      if (!dirty && product?.id === updated.product && dataset.id === updated.set && profile.id === updated.author) selectProduct(product);
-      renderComparison();
-    } catch {/* Незавершённая локальная запись не меняет текущую форму. */}
-  });
-  el("assessment").onsubmit = e => {
-    e.preventDefault();
-    try {
-      const r = {
-        set: dataset.id,
-        product: product.id,
-        author: profile.id,
-        name: el("name").value.trim(),
-        role: el("role").value,
-        productRole: el("product-role").value,
-        event: el("event-check").value,
-        decision: el("decision").value,
-        note: el("reason").value.trim(),
-        source: el("source").value.trim(),
-        gap: el("gap").value.trim(),
-        time: new Date().toISOString(),
-        revision: (savedReview?.revision || 0) + 1
-      };
-      S.validateReview(r, dataset.id, new Set([product.id]));
-      const otherTab = load("opinion." + S.key(r), null);
-      if (otherTab && otherTab.revision !== savedReview?.revision) throw new Error("В другой вкладке уже есть правка. Скопируйте свой текст и обновите страницу.");
-      const next = reviews.filter(x => S.key(x) !== S.key(r));
-      next.push(r);
-      const success = persistReviews(next);
-      savedReview = r;
-      profile.name = r.name;
-      profile.role = r.role;
-      store("profile", profile);
-      dirty = false;
-      el("saved").textContent = "Версия " + r.revision;
-      notice(success ? "Оценка сохранена в этом браузере." : "Оценка доступна в этой вкладке. Скачайте JSON перед закрытием.", !success);
-      renderComparison();
-    } catch (err) {
-      notice(err.message, true);
-    }
-  };
-  function compareRows(opinions, p) {
-    if (S.discordant(opinions)) return "Эксперты разошлись";
-    if (p.code === "review" && opinions.some(r => r.decision === "Исключить из выпуска")) return "Эксперт исключил позицию из отбора радара";
-    if (p.code !== "review" && opinions.some(r => r.decision === "Взять в досье")) return "Эксперт предложил пропущенную позицию";
-    return "";
-  }
-  function renderComparison() {
-    const box = el("comparison-list");
-    box.replaceChildren();
-    let count = 0;
-    for (const c of dataset.cards) for (const p of c.products) {
-      const opinions = reviews.filter(r => r.set === dataset.id && r.product === p.id);
-      if (!opinions.length) continue;
-      const diff = compareRows(opinions, p);
-      if (el("only-differences").checked && !diff) continue;
-      count++;
-      const section = add(box, "section", undefined, "review-block");
-      add(section, "h3", p.name + " · " + p.kind);
-      link(section, sourceURL(c), c.nct);
-      add(section, "p", "Радар: " + p.reason, "muted");
-      if (diff) add(section, "p", diff, "alert");
-      for (const r of opinions) {
-        const item = add(section, "div", undefined, "opinion");
-        add(item, "strong", r.name + " · " + r.role + " · " + r.decision);
-        add(item, "p", r.productRole + " · " + r.event);
-        add(item, "p", r.note);
-        if (r.gap) add(item, "p", "Уточнить: " + r.gap);
-        if (S.webLink(r.source)) link(item, r.source, "Источник эксперта");
-        add(item, "small", " · версия " + r.revision + " · " + r.time.slice(0, 10), "muted");
-      }
-    }
-    if (!count) add(box, "p", el("only-differences").checked ? "Среди сохранённых оценок таких расхождений нет." : "Здесь появятся ваши оценки и ответы коллег из импортированных JSON.", "muted");
-  }
-  function tab(compare) {
-    el("workspace").hidden = compare;
-    el("comparison").hidden = !compare;
-    el("cards-tab").setAttribute("aria-pressed", String(!compare));
-    el("compare-tab").setAttribute("aria-pressed", String(compare));
-    renderComparison();
-  }
-  el("cards-tab").onclick = () => tab(false);
-  el("compare-tab").onclick = () => tab(true);
-  el("only-differences").onchange = renderComparison;
+  el("product").onchange = () => selectProduct(study.products.find(p => p.id === el("product").value));
   async function api(path, options = {}) {
     const res = await fetch(path, {
       cache: "no-store",
@@ -399,10 +253,8 @@
     if (el("local-sets").open) fillLocalChoices();
   };
   el("open-local").onclick = () => {
-    if (!confirmChange()) return;
     showDataset(sets.get(el("local-choice").value));
     el("sets-dialog").close();
-    tab(false);
   };
   async function loadRuns() {
     if (!hasServer) return;
@@ -427,19 +279,17 @@
     }
   };
   el("set-select").onclick = async () => {
-    if (!confirmChange()) return;
     const value = el("set-choice").value;
     try {
       await selectRun(value);
       el("sets-dialog").close();
-      tab(false);
     } catch (err) {
       message("sets-msg", err.message, true);
     }
   };
   el("new-search").onsubmit = async e => {
     e.preventDefault();
-    if (!hasServer || !confirmChange()) return;
+    if (!hasServer) return;
     const start = el("date-from").value,
       end = el("date-to").value;
     if (start > end) {
@@ -465,7 +315,6 @@
       await selectRun(result.id);
       await loadRuns();
       el("sets-dialog").close();
-      tab(false);
       if (!dataset.unavailable.length) notice("Открыт сохранённый поиск №" + result.id + ".");
     } catch (err) {
       message("sets-msg", err.message, true);
@@ -474,19 +323,13 @@
     }
   };
   el("exchange-open").onclick = () => {
-    message("exchange-msg", dirty ? "В форме есть несохранённая правка. Перед экспортом нажмите «Сохранить оценку»." : "");
+    message("exchange-msg", "");
     el("exchange-dialog").showModal();
   };
   el("download").onclick = () => {
-    if (dirty) {
-      message("exchange-msg", "Сначала сохраните или отмените правку в форме.", true);
-      return;
-    }
-    const entries = reviews.filter(r => r.set === dataset.id);
     const data = {
-      format: "radar-experts/1",
+      format: "radar-data/1",
       dataset,
-      reviews: entries,
       registryEvidence: dataset.cards.map(cachedEvidence).filter(Boolean)
     };
     let blob = new Blob([JSON.stringify(data)], {type: "application/json"});
@@ -495,7 +338,7 @@
       delete data.registryEvidence;
       blob = new Blob([JSON.stringify(data)], {type: "application/json"});
       if (blob.size > 25 * 1024 * 1024) {
-        message("exchange-msg", "Подборка с оценками превышает лимит импорта 25 МБ. Выберите меньшую подборку.", true);
+        message("exchange-msg", "Подборка превышает лимит импорта 25 МБ. Выберите меньшую подборку.", true);
         return;
       }
       sizeNote = " Таблицы не приложены из-за лимита импорта 25 МБ.";
@@ -503,23 +346,25 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "radar-review-" + dataset.id.slice(0, 8) + "-" + profile.id.slice(0, 6) + ".json";
+    a.download = "radar-data-" + dataset.id.slice(0, 12) + ".json";
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-    message("exchange-msg", "Файл подготовлен. Включено оценок: " + entries.length + ". Таблиц исследований: " + (data.registryEvidence || []).length + "." + sizeNote);
+    message("exchange-msg", "Таблиц исследований в файле: " + (data.registryEvidence || []).length + "." + sizeNote);
   };
   el("upload").onchange = async () => {
     const input = el("upload"),
       file = input.files[0];
     if (!file) return;
     try {
-      if (!confirmChange()) return;
       if (file.size > 25 * 1024 * 1024) throw new Error("Для импорта выберите файл размером до 25 МБ.");
       const data = JSON.parse(await file.text());
-      const result = S.merge(reviews, data, sets.get(data?.dataset?.id));
-      const cards = new Map(result.dataset.cards.map(c => [c.hash, c]));
+      if (!["radar-data/1", "radar-experts/1"].includes(data?.format)) throw new Error("Выберите файл подборки радара.");
+      const group = S.validateSet(data.dataset);
+      const previous = sets.get(group.id);
+      if (previous && !S.sameSet(previous, group)) throw new Error("Содержание подборок с одинаковым ID различается.");
+      const cards = new Map(group.cards.map(c => [c.hash, c]));
       const attachments = data.registryEvidence ?? [];
       if (!Array.isArray(attachments) || attachments.length > cards.size) throw new Error("Некорректный список таблиц.");
       const imported = new Map();
@@ -531,15 +376,14 @@
         if (known && !S.identical(known, raw)) throw new Error("Содержимое таблицы расходится с известным снимком.");
         imported.set(card.hash, raw);
       }
-      const ok = store("dataset." + result.dataset.id, result.dataset);
-      const saved = persistReviews(result.reviews);
+      const ok = store("dataset." + group.id, group);
       let tablesSaved = true;
       for (const [hash, raw] of imported) {
         evidenceCache.set(hash, raw);
         if (!store("results." + hash, raw)) tablesSaved = false;
       }
-      showDataset(result.dataset);
-      message("exchange-msg", "Добавлено или обновлено оценок: " + result.changed + "." + (ok && saved && tablesSaved ? "" : " Доступны в этой вкладке. Скачайте общий JSON."), !ok || !saved || !tablesSaved);
+      showDataset(group);
+      message("exchange-msg", "Подборка открыта." + (ok && tablesSaved ? "" : " Доступна в этой вкладке."), !ok || !tablesSaved);
     } catch (err) {
       message("exchange-msg", err.message, true);
     } finally {
@@ -553,6 +397,7 @@
       if (!Array.isArray(result)) return;
       runs = result;
       hasServer = true;
+      if (el("results-panel").open) openEvidence();
       el("new-search").hidden = false;
       el("server-note").textContent = "В истории видно до 10 последних поисков. База хранит до 50 успешных поисков и 5 000 снимков. При заполнении старые данные удаляются автоматически.";
       fillChoices();

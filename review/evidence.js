@@ -50,7 +50,7 @@
   function field(parent, label, value) {
     element(parent, "p", label + " · " + shown(value));
   }
-  function render(box, raw, card, end) {
+  function render(box, raw, card, end, analyze) {
     box.replaceChildren();
     const source = element(box, "a", "ClinicalTrials.gov · текущая страница результатов " + card.nct);
     source.href = "https://clinicaltrials.gov/study/" + card.nct + "?tab=results";
@@ -100,6 +100,49 @@
         field(section, "Число в анализе и единица подсчёта", item.counts.join(", "));
         if (item.row.comment) field(section, "Комментарий реестра", item.row.comment);
         element(section, "small", item.path);
+      }
+      const analysis = element(content, "section");
+      analysis.className = "qwen-panel";
+      element(analysis, "h3", "Разбор конечной точки с Qwen");
+      if (analyze) {
+        const button = element(analysis, "button", "Разобрать с Qwen");
+        button.className = "secondary";
+        const output = element(analysis, "div");
+        output.setAttribute("role", "status");
+        button.onclick = async () => {
+          button.disabled = true;
+          output.textContent = "Локальная модель читает описание конечной точки…";
+          try {
+            const result = await analyze(i);
+            if (!output.isConnected) return;
+            for (const field of ["title", "description", "populationDescription", "timeFrame"]) {
+              if ((result.source[field] || "") !== (m[field] || "")) throw new Error("Текст источника отличается от открытой таблицы.");
+            }
+            output.replaceChildren();
+            element(output, "p", "Черновик · " + result.model + " · ClinicalTrials.gov · " + card.nct);
+            for (const row of result.rows) {
+              element(output, "strong", row.label);
+              if (row.status === "quoted") {
+                element(output, "p", row.text);
+                element(output, "small", row.translation === "template" ? "Перевод по шаблону" : "Перевод Qwen · черновик");
+              } else if (row.quote) {
+                element(output, "p", "Перевод требует проверки. Ниже приведён оригинал.");
+              } else {
+                element(output, "p", row.status === "unverified" ? "Ответ не прошёл проверку по источнику." : "В выбранном тексте модель не нашла подтверждения.");
+              }
+              if (row.quote) {
+                element(output, "blockquote", row.quote);
+                element(output, "small", row.path);
+              }
+            }
+          } catch (err) {
+            output.textContent = err.message;
+          } finally {
+            button.disabled = false;
+          }
+        };
+      } else {
+        element(analysis, "p", "Для разбора запустите python3 radar.py ui и откройте локальный адрес радара.");
       }
       const details = element(content, "details");
       element(details, "summary", "Показать источник значений и описания групп");

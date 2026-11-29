@@ -16,7 +16,7 @@ import review_app
 from test_radar import A, study
 
 
-class ExpertReviewTests(unittest.TestCase):
+class RadarBrowserTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -130,8 +130,8 @@ class ExpertReviewTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
-    @unittest.skipUnless(shutil.which("node"), "Проверки обмена на JavaScript требуют Node.js")
-    def test_portable_feedback_exchange(self):
+    @unittest.skipUnless(shutil.which("node"), "Проверки интерфейса на JavaScript требуют Node.js")
+    def test_browser_data_and_evidence(self):
         out = subprocess.run(["node", "--test", "review/state.test.cjs"], cwd=review_app.ROOT,
                              text=True, capture_output=True)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)

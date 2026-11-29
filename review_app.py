@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import radar
+import qwen
 
 
 ROOT = Path(__file__).resolve().parent
@@ -112,6 +113,41 @@ def snapshot_evidence(db, nct, digest):
             "measures": outcomes.get("outcomeMeasures") or []}
 
 
+def endpoint_for_analysis(database, args):
+    nct, digest = args.get("nct"), args.get("hash")
+    index = args.get("index")
+    end = radar.iso_date(str(args.get("end", "")))
+    if not isinstance(nct, str) or not re.fullmatch(r"NCT[0-9]{8}", nct) or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("Некорректный идентификатор снимка.")
+    if type(index) is not int or index < 0:
+        raise ValueError("Выберите конечную точку.")
+    evidence, posted = None, None
+    if database.exists():
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("BEGIN")
+            evidence = snapshot_evidence(db, nct, digest)
+            if evidence:
+                posted = db.execute("SELECT registry_posted_on FROM study_snapshots WHERE nct_id=? AND content_hash=?",
+                                    (nct, digest)).fetchone()[0]
+    if evidence is None:
+        # The same offline snapshot displayed by radar-review.html. Decode JSON only.
+        sample = (ROOT / "review/sample.js").read_text(encoding="utf-8")
+        decoder = json.JSONDecoder()
+        group, _ = decoder.raw_decode(sample.split("window.RADAR_SAMPLE = ", 1)[1])
+        tables, _ = decoder.raw_decode(sample.split("window.RADAR_SAMPLE_EVIDENCE = ", 1)[1])
+        card = next((c for c in group["cards"] if c["nct"] == nct and c["hash"] == digest), None)
+        if card:
+            posted = card["posted"]
+            evidence = next((e for e in tables if e["nct"] == nct and e["hash"] == digest), None)
+    if not evidence:
+        raise ValueError("Для разбора требуется исходный снимок в базе радара или встроенная подборка.")
+    if not posted or posted > end:
+        raise ValueError("Дата версии не подтверждена в пределах выбранного среза.")
+    if index >= len(evidence["measures"]):
+        raise ValueError("В этой версии нет выбранной опубликованной конечной точки.")
+    return evidence["measures"][index], index
+
+
 def saved_runs(database):
     if not database.exists():
         return []
@@ -176,14 +212,19 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local_host() or self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
             return self.reply(403, {"error": "Откройте приложение по локальному адресу."})
-        if self.path != "/api/search":
+        if self.path not in {"/api/search", "/api/qwen"}:
             return self.reply(404, {"error": "Команда не найдена."})
         try:
             size = int(self.headers.get("Content-Length") or 0)
             if not 1 <= size <= 8192 or self.headers.get_content_type() != "application/json":
                 raise ValueError("Ожидаются параметры поиска в JSON.")
             args = json.loads(self.rfile.read(size))
-            if not isinstance(args, dict) or not isinstance(args.get("condition"), str):
+            if not isinstance(args, dict):
+                raise ValueError("Ожидается объект JSON.")
+            if self.path == "/api/qwen":
+                measure, index = endpoint_for_analysis(self.server.database, args)
+                return self.reply(200, qwen.analyze(measure, index))
+            if not isinstance(args.get("condition"), str):
                 raise ValueError("Введите заболевание.")
             condition = args["condition"].strip()
             start, end = radar.iso_date(str(args.get("start", ""))), radar.iso_date(str(args.get("end", "")))
@@ -198,6 +239,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return self.reply(200, {"id": run_id})
         except (ValueError, argparse.ArgumentTypeError, TypeError, KeyError) as exc:
             return self.reply(400, {"error": str(exc)})
+        except qwen.ModelError as exc:
+            return self.reply(503, {"error": str(exc)})
         except (OSError, HTTPException, sqlite3.Error) as exc:
             return self.reply(502, {"error": f"Не удалось завершить поиск: {exc}"})
 

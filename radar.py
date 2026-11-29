@@ -595,7 +595,7 @@ def main():
     candidates = commands.add_parser("candidates", help="Отобрать продукты и события периода для проверки")
     candidates.add_argument("--run", required=True, type=positive_integer, metavar="N",
                             help="Номер сохранённого запуска search")
-    ui = commands.add_parser("ui", help="Открыть экспертную оценку и поиск в браузере")
+    ui = commands.add_parser("ui", help="Открыть поиск и клинические результаты в браузере")
     ui.add_argument("--port", type=int, default=8765, help="Локальный порт (0 — выбрать свободный)")
     ui.add_argument("--no-browser", action="store_true", help="Вывести адрес без открытия браузера")
     delete = commands.add_parser("delete", help="Удалить один локальный снимок по ID из команды list")

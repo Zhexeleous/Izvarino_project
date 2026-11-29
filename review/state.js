@@ -1,11 +1,6 @@
-/* Общие правила обмена оценками. Работают в браузере и в тестах Node.js. */
+/* Проверка формата сохранённых подборок. */
 (() => {
   "use strict";
-
-  const roles = ["Химик", "Биолог", "Аналитик"];
-  const productRoles = ["Изучаемый продукт", "Препарат сравнения", "Сопутствующее вмешательство", "Процедура", "Неясно"];
-  const eventChecks = ["Подтверждено в периоде", "Вне периода", "Недостаточно данных"];
-  const decisions = ["Взять в досье", "Наблюдать", "Исключить из выпуска", "Недостаточно данных"];
   const hash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
   const text = (value, max) => typeof value === "string" && value.length <= max;
   const hasText = (value, max) => text(value, max) && value.trim().length > 0;
@@ -14,14 +9,6 @@
   const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const shortText = value => text(value, 8000);
   const rules = ["review", "clarify", "stopped", "watch", "excluded"];
-  function webLink(s) {
-    if (!text(s, 2048)) return false;
-    try {
-      return ["http:", "https:"].includes(new URL(s).protocol);
-    } catch {
-      return false;
-    }
-  }
   function check(ok, message) {
     if (!ok) throw new Error(message);
   }
@@ -36,12 +23,6 @@
     const ids = s.cards.flatMap(c => c.products.map(p => p.id));
     check(new Set(ids).size === ids.length && new Set(s.cards.map(c => c.nct)).size === s.cards.length, "В подборке повторяются идентификаторы.");
     return s;
-  }
-  function key(r) {
-    return [r.set, r.product, r.author].join(".");
-  }
-  function validateReview(r, setId, products) {
-    check(plain(r) && r.set === setId && products.has(r.product) && typeof r.author === "string" && /^[a-f0-9]{32}$/.test(r.author) && hasText(r.name, 80) && roles.includes(r.role) && productRoles.includes(r.productRole) && eventChecks.includes(r.event) && decisions.includes(r.decision) && hasText(r.note, 3000) && text(r.gap, 2000) && webLink(r.source) && Number.isSafeInteger(r.revision) && r.revision >= 1 && text(r.time, 45) && Number.isFinite(Date.parse(r.time)), "Проверьте имя, ответы, основание и ссылку на источник.");
   }
   function canonical(value) {
     if (Array.isArray(value)) return value.map(canonical);
@@ -60,47 +41,6 @@
       fetched: ""
     });
   }
-  function merge(existing, packet, knownSet) {
-    check(plain(packet) && packet.format === "radar-experts/1", "Выберите JSON, скачанный из экспертной оценки радара.");
-    const group = validateSet(packet.dataset);
-    check(!knownSet || sameSet(group, knownSet), "У подборок один ID, но различается содержание. Проверьте исходный файл.");
-    check(Array.isArray(packet.reviews) && packet.reviews.length <= 50000, "Список оценок повреждён или слишком велик.");
-    const products = new Set(group.cards.flatMap(c => c.products.map(p => p.id)));
-    const result = new Map(existing.map(r => [key(r), r]));
-    let changed = 0;
-    for (const r of packet.reviews) {
-      validateReview(r, group.id, products);
-      const id = key(r),
-        old = result.get(id);
-      if (old && old.revision === r.revision && !identical(old, r)) {
-        throw new Error("Две разные правки одной версии у эксперта " + r.name + ". Сохраните исправленную оценку у автора и повторите импорт.");
-      }
-      if (!old || r.revision > old.revision) {
-        result.set(id, r);
-        changed += 1;
-      }
-    }
-    return {
-      reviews: [...result.values()],
-      changed,
-      dataset: group
-    };
-  }
-  function discordant(entries) {
-    return entries.length > 1 && ["decision", "productRole", "event"].some(field => new Set(entries.map(r => r[field])).size > 1);
-  }
-  const api = {
-    roles,
-    productRoles,
-    eventChecks,
-    decisions,
-    key,
-    identical,
-    validateSet,
-    validateReview,
-    webLink,
-    merge,
-    discordant
-  };
+  const api = {validateSet, sameSet, identical};
   if (typeof module !== "undefined" && module.exports) module.exports = api;else globalThis.RadarState = api;
 })();
