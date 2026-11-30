@@ -6,15 +6,18 @@ import json
 import re
 import sqlite3
 import webbrowser
+from collections import OrderedDict
 from contextlib import closing
 from datetime import date
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 import radar
 import qwen
+import clinical_report
 
 
 ROOT = Path(__file__).resolve().parent
@@ -159,6 +162,28 @@ def saved_runs(database):
         return [{"id": run, "condition": condition, "start": start, "end": end} for run, condition, start, end in rows]
 
 
+class EndpointDrafts:
+    """Keep recently validated endpoint translations in this local server session."""
+    def __init__(self):
+        self.entries = OrderedDict()
+        self.lock = Lock()
+
+    def store(self, nct, digest, index, result):
+        key = (nct, digest, index)
+        with self.lock:
+            self.entries[key] = {"rows": result["rows"]}
+            self.entries.move_to_end(key)
+            if len(self.entries) > 128:
+                self.entries.popitem(last=False)
+
+    def for_report(self):
+        result = {}
+        with self.lock:
+            for (nct, digest, index), data in self.entries.items():
+                result.setdefault((nct, digest), {})[index] = data
+        return result
+
+
 class ReviewHandler(BaseHTTPRequestHandler):
     def reply(self, code, data, mime="application/json; charset=utf-8"):
         body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -212,18 +237,27 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local_host() or self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
             return self.reply(403, {"error": "Откройте приложение по локальному адресу."})
-        if self.path not in {"/api/search", "/api/qwen"}:
+        if self.path not in {"/api/search", "/api/qwen", "/api/report"}:
             return self.reply(404, {"error": "Команда не найдена."})
         try:
             size = int(self.headers.get("Content-Length") or 0)
-            if not 1 <= size <= 8192 or self.headers.get_content_type() != "application/json":
+            limit = 2_000_000 if self.path == "/api/report" else 8192
+            if not 1 <= size <= limit or self.headers.get_content_type() != "application/json":
                 raise ValueError("Ожидаются параметры поиска в JSON.")
             args = json.loads(self.rfile.read(size))
             if not isinstance(args, dict):
                 raise ValueError("Ожидается объект JSON.")
+            drafts = getattr(self.server, "drafts", None)
+            if self.path == "/api/report":
+                html = clinical_report.build(self.server.database, args, ROOT / "review/demo-studies.zip",
+                                             drafts.for_report() if drafts else None)
+                return self.reply(200, html.encode("utf-8"), "text/html; charset=utf-8")
             if self.path == "/api/qwen":
                 measure, index = endpoint_for_analysis(self.server.database, args)
-                return self.reply(200, qwen.analyze(measure, index))
+                result = qwen.analyze(measure, index)
+                if drafts is not None:
+                    drafts.store(args["nct"], args["hash"], index, result)
+                return self.reply(200, result)
             if not isinstance(args.get("condition"), str):
                 raise ValueError("Введите заболевание.")
             condition = args["condition"].strip()
@@ -248,6 +282,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
 def serve(database, port=8765, open_browser=True):
     with ThreadingHTTPServer(("127.0.0.1", port), ReviewHandler) as http:
         http.database = Path(database)
+        http.drafts = EndpointDrafts()
         address = f"http://127.0.0.1:{http.server_port}/"
         print(f"Радар открыт по адресу {address}\nЗакройте это окно или нажмите Ctrl+C для остановки.", flush=True)
         if open_browser:

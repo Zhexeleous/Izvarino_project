@@ -26,6 +26,7 @@
         </details>
         <div id="study-body">
           <label class="control" for="product">Вмешательство</label><select id="product"></select>
+          <button id="build-report" class="primary" type="button">Составить клинический отчёт</button>
           <div id="facts"></div>
           <details id="algorithm"><summary>Показать вывод радара</summary><p id="algorithm-text"></p></details>
         </div>
@@ -34,6 +35,12 @@
     <noscript>Включите JavaScript в браузере, чтобы открыть карточки и результаты.</noscript>
   </main>
 
+  <dialog id="report-dialog" aria-labelledby="report-title" style="width:min(1000px,94vw);max-width:94vw">
+    <div class="dialog-title"><h2 id="report-title">Клинический отчёт</h2><button class="close plain" data-close>Закрыть</button></div>
+    <p id="report-status" role="status"></p>
+    <a id="save-report" hidden>Скачать отчёт в HTML</a>
+    <iframe id="report-frame" title="Предпросмотр клинического отчёта" sandbox="allow-scripts allow-downloads" hidden style="width:100%;height:65vh;border:1px solid #cddad8;margin-top:.7rem"></iframe>
+  </dialog>
   <dialog id="sets-dialog"><div class="dialog-title"><h2>Подборки</h2><button class="close plain" data-close>Закрыть</button></div>
     <div id="search-history" hidden>
       <label>Последние поиски (до 10)<select id="set-choice"></select></label>

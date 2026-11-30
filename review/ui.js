@@ -212,11 +212,75 @@
   function selectProduct(p) {
     product = p;
     el("product").value = p.id;
+    el("build-report").hidden = !["DRUG", "BIOLOGICAL", "GENETIC", "COMBINATION_PRODUCT"].includes(p.kind);
     showFacts();
     el("algorithm").open = false;
     el("algorithm-text").textContent = p.reason;
   }
   el("product").onchange = () => selectProduct(study.products.find(p => p.id === el("product").value));
+  let reportURL = null;
+  let reportRequest = null;
+  let reportHTML = "", financeState = null, savedReportURL = null;
+  window.addEventListener("message", event => {
+    const data = event.data;
+    if (event.source === el("report-frame").contentWindow && event.origin === "null" &&
+        reportURL && data?.type === "radar-finance-state" && data.report === reportURL)
+      financeState = data.state;
+  });
+  el("save-report").onclick = () => {
+    if (!financeState || !reportHTML) return;
+    const encoded = JSON.stringify(financeState).replace(/</g,"\\u003c");
+    const html = reportHTML.replace('<script id="fin-state" type="application/json">null</script>',
+      () => '<script id="fin-state" type="application/json">' + encoded + '</script>');
+    if (savedReportURL) URL.revokeObjectURL(savedReportURL);
+    savedReportURL = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"}));
+    el("save-report").href = savedReportURL;
+  };
+  el("report-dialog").onclose = () => {
+    reportRequest?.abort();
+    reportRequest = null;
+    el("report-frame").removeAttribute("src");
+    el("save-report").removeAttribute("href");
+    if (reportURL) URL.revokeObjectURL(reportURL);
+    reportURL = null;
+    if (savedReportURL) URL.revokeObjectURL(savedReportURL);
+    savedReportURL = null;
+    financeState = null;
+    reportHTML = "";
+  };
+  el("build-report").onclick = async () => {
+    const selected = product;
+    const frame = el("report-frame"), save = el("save-report");
+    frame.hidden = save.hidden = true;
+    el("report-dialog").showModal();
+    if (!hasServer) {
+      message("report-status","Для отчёта запустите python3 radar.py ui и откройте подборку в локальном радаре.");
+      return;
+    }
+    const studies = dataset.cards.filter(c => c.products.some(p => p.name === selected.name && p.kind === selected.kind))
+      .map(c => ({nct:c.nct, hash:c.hash}));
+    const params = {name:selected.name, kind:selected.kind, studies, start:dataset.start, end:dataset.end,
+                    unavailable:dataset.unavailable};
+    const request = new AbortController();
+    reportRequest = request;
+    message("report-status","Составляется отчёт по сохранённым снимкам…");
+    try {
+      const res = await fetch("/api/report", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(params), signal:request.signal});
+      if (!res.ok) throw new Error((await res.json()).error || "Не удалось составить отчёт.");
+      const data = await res.blob();
+      const html = await data.text();
+      if (reportRequest !== request) return;
+      reportHTML = html;
+      reportURL = URL.createObjectURL(data);
+      frame.src = save.href = reportURL;
+      save.download = "radar-" + selected.name.replace(/[^\p{L}\p{N}._-]+/gu,"-").slice(0,80) + "-" + params.end + ".html";
+      frame.hidden = save.hidden = false;
+      message("report-status",selected.name + " · исследований в отчёте: " + studies.length);
+    } catch (err) {
+      if (reportRequest === request && !request.signal.aborted) message("report-status",err.message,true);
+    }
+  };
   async function api(path, options = {}) {
     const res = await fetch(path, {
       cache: "no-store",

@@ -147,6 +147,13 @@ def fetch_study(nct_id):
     return url, read_json_text(url)
 
 
+def snapshot_hash(study):
+    # The registry can regenerate derivedSection without changing the source record.
+    fields = {key: value for key, value in study.items() if key != "derivedSection"}
+    canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def write_snapshot(db, nct_id, source_url, raw_json, study, fetched_at):
     protocol = study["protocolSection"]
     identity = protocol["identificationModule"]
@@ -155,11 +162,7 @@ def write_snapshot(db, nct_id, source_url, raw_json, study, fetched_at):
     status = protocol["statusModule"]
     phases = protocol.get("designModule", {}).get("phases", [])
 
-    # Реестр пересчитывает служебный раздел derivedSection при индексации.
-    # Полный ответ сохраняем для проверки, а этот раздел исключаем из сравнения.
-    source_fields = {key: value for key, value in study.items() if key != "derivedSection"}
-    canonical_json = json.dumps(source_fields, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    content_hash = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+    content_hash = snapshot_hash(study)
 
     result = db.execute(
         """
