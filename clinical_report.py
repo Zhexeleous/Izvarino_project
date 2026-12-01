@@ -327,7 +327,8 @@ def outcomes(e, protocol, results, posted, translations):
         else:
             out.append("<p>Межгрупповые оценки, ДИ и p-value: "+MISSING+".</p>")
         if index in translations:
-            out.append("<details open><summary>Разбор конечной точки · перевод</summary><dl>")
+            model = esc(translations[index].get("model", ""))
+            out.append(f"<details open><summary>Разбор конечной точки · перевод {model}</summary><dl>")
             for row in translations[index]["rows"]:
                 out.append("<dt>"+esc(row["label"])+"</dt>")
                 if row.get("quote") and row.get("path"):
@@ -439,7 +440,7 @@ def reliability(e, protocol, results, history, posted):
     return "".join(out)
 
 
-def study_section(record, digest, history, translations, end, selected=None):
+def study_section(record, digest, history, translations, end, selected=None, section_sources=None):
     root = Field(record)
     p = root.get("protocolSection")
     identity, status, design = p.get("identificationModule"), p.get("statusModule"), p.get("designModule")
@@ -463,15 +464,25 @@ def study_section(record, digest, history, translations, end, selected=None):
     product_rows = [[e.fact(item.get(k)) for k in ("name", "type", "armGroupLabels")] for item in products]
     content = [f'<section id="{nct}"><h2>{nct} · '+e.fact(identity.get("briefTitle"))+"</h2>",
                '<p class="scope">ClinicalTrials.gov · снимок <small>'+esc(digest)+"</small></p>",
-               "<h3>1. Идентификация исследования</h3>",
+              ]
+    design_content = ["<h3>1. Идентификация исследования</h3>",
                facts(e,identity,(("nctId","NCT ID"),("officialTitle","Полное название"),("briefTitle","Краткое название"))),
                records(("Вмешательство отчёта", "Тип", "Группы по реестру"), product_rows),
                facts(e,p.get("conditionsModule"),(("conditions","Заболевания"),)),
                facts(e,design,(("phases","Фаза"),("enrollmentInfo","Общее число участников и тип оценки"))),
                facts(e,status,(("overallStatus","Статус"),("startDateStruct","Начало и тип даты"),
                                ("completionDateStruct","Завершение и тип даты"),("whyStopped","Причина остановки"))),
-               cohort(e,p), treatments(e,p), outcomes(e,p,result,posted,translations), safety(e,result),
-               reliability(e,p,result,history,posted), e.ledger(), "</section>"]
+              ]
+    parts = [("design", "".join(design_content)), ("cohort", cohort(e,p)),
+             ("treatment", treatments(e,p)), ("outcomes", outcomes(e,p,result,posted,translations)),
+             ("safety", safety(e,result)), ("quality", reliability(e,p,result,history,posted))]
+    for key, body in parts:
+        content.append(f'<div data-report-section="{key}">{body}</div>')
+        if section_sources is not None:
+            cited = set(re.findall(r'class="cite" href="#([^"]+)"', body))
+            section_sources[key] = {anchor: {"path": path, "value": raw}
+                                    for (path, raw), anchor in e.items.items() if anchor in cited}
+    content.extend((e.ledger(), "</section>"))
     return "".join(content)
 
 
@@ -491,7 +502,7 @@ def finance_section(name, end, studies):
             + '<script data-finance="ui">' + asset("finance-ui.js") + '</script>')
 
 
-def build(database, args, demo_path, translations=None):
+def build(database, args, demo_path, translations=None, section_sources=None):
     name, kind = args.get("name"), args.get("kind")
     refs = args.get("studies")
     if not isinstance(name,str) or not name.strip() or not isinstance(kind,str) or kind not in radar.PRODUCT_TYPES:
@@ -556,7 +567,7 @@ def build(database, args, demo_path, translations=None):
             if version not in history:
                 history.append(version)
             sections.append(study_section(record,digest,history,(translations or {}).get((nct,digest),{}),end,
-                                          (name, kind)))
+                                          (name, kind), section_sources))
     nav = "".join(f'<a href="#{r["nct"]}">{r["nct"]}</a>' for r in refs)
     return ('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="referrer" content="no-referrer"><title>Клинический отчёт · '+esc(name)+'</title><style>'+CSS+

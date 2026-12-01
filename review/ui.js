@@ -119,6 +119,12 @@
     if (group.unavailable.length) notice("Часть исходных снимков отсутствует: " + group.unavailable.join(", "), true);else notice(durable ? "" : "Браузер ограничивает локальное сохранение. Подборка доступна в этой вкладке.");
     selectStudy(group.cards[0] || null);
   }
+  const endpointModel = el("endpoint-model");
+  endpointModel.value = load("endpointModel", "") === "qwen3:14b" ? "qwen3:14b" : "qwen3:4b";
+  endpointModel.onchange = () => {
+    store("endpointModel", endpointModel.value);
+    el("results-content").querySelector("select")?.dispatchEvent(new Event("change"));
+  };
   const evidenceCache = new Map((window.RADAR_SAMPLE_EVIDENCE || []).map(entry => [entry.hash, entry]));
   function cachedEvidence(card) {
     const raw = evidenceCache.get(card.hash) || load("results." + card.hash, null);
@@ -144,7 +150,7 @@
         const end = dataset.end;
         const analyze = index => api("/api/qwen", {
           method: "POST", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({nct: card.nct, hash: card.hash, index, end})
+          body: JSON.stringify({nct: card.nct, hash: card.hash, index, end, model:endpointModel.value})
         });
         window.RadarEvidence.render(box, raw, card, end, hasServer ? analyze : null);
       }
@@ -221,6 +227,19 @@
   let reportURL = null;
   let reportRequest = null;
   let reportHTML = "", financeState = null, savedReportURL = null;
+  const drafts = window.RadarDrafts({api, load, store, updatePreview});
+  function withFinance(html) {
+    if (!financeState) return html;
+    const encoded = JSON.stringify(financeState).replace(/</g,"\\u003c");
+    return html.replace('<script id="fin-state" type="application/json">null</script>',
+      () => '<script id="fin-state" type="application/json">' + encoded + '</script>');
+  }
+  function updatePreview(html) {
+    reportHTML = html;
+    if (reportURL) URL.revokeObjectURL(reportURL);
+    reportURL = URL.createObjectURL(new Blob([withFinance(html)], {type:"text/html;charset=utf-8"}));
+    el("report-frame").src = el("save-report").href = reportURL;
+  }
   window.addEventListener("message", event => {
     const data = event.data;
     if (event.source === el("report-frame").contentWindow && event.origin === "null" &&
@@ -229,14 +248,13 @@
   });
   el("save-report").onclick = () => {
     if (!financeState || !reportHTML) return;
-    const encoded = JSON.stringify(financeState).replace(/</g,"\\u003c");
-    const html = reportHTML.replace('<script id="fin-state" type="application/json">null</script>',
-      () => '<script id="fin-state" type="application/json">' + encoded + '</script>');
+    const html = withFinance(reportHTML);
     if (savedReportURL) URL.revokeObjectURL(savedReportURL);
     savedReportURL = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"}));
     el("save-report").href = savedReportURL;
   };
   el("report-dialog").onclose = () => {
+    drafts.close();
     reportRequest?.abort();
     reportRequest = null;
     el("report-frame").removeAttribute("src");
@@ -271,9 +289,7 @@
       const data = await res.blob();
       const html = await data.text();
       if (reportRequest !== request) return;
-      reportHTML = html;
-      reportURL = URL.createObjectURL(data);
-      frame.src = save.href = reportURL;
+      drafts.open(html, params);
       save.download = "radar-" + selected.name.replace(/[^\p{L}\p{N}._-]+/gu,"-").slice(0,80) + "-" + params.end + ".html";
       frame.hidden = save.hidden = false;
       message("report-status",selected.name + " · исследований в отчёте: " + studies.length);
@@ -461,6 +477,7 @@
       if (!Array.isArray(result)) return;
       runs = result;
       hasServer = true;
+      el("endpoint-model-label").hidden = false;
       if (el("results-panel").open) openEvidence();
       el("new-search").hidden = false;
       el("server-note").textContent = "В истории видно до 10 последних поисков. База хранит до 50 успешных поисков и 5 000 снимков. При заполнении старые данные удаляются автоматически.";

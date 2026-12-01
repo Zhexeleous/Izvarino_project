@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 import radar
 import qwen
 import clinical_report
+import report_draft
 
 
 ROOT = Path(__file__).resolve().parent
@@ -27,6 +28,7 @@ ASSETS = {
     "/radar-review.html": ("radar-review.html", "text/html; charset=utf-8"),
     "/review/ui.css": ("review/ui.css", "text/css; charset=utf-8"),
     "/review/state.js": ("review/state.js", "text/javascript; charset=utf-8"),
+    "/review/report-draft.js": ("review/report-draft.js", "text/javascript; charset=utf-8"),
     "/review/ui.js": ("review/ui.js", "text/javascript; charset=utf-8"),
     "/review/evidence.js": ("review/evidence.js", "text/javascript; charset=utf-8"),
     "/review/sample.js": ("review/sample.js", "text/javascript; charset=utf-8"),
@@ -169,9 +171,11 @@ class EndpointDrafts:
         self.lock = Lock()
 
     def store(self, nct, digest, index, result):
+        if result.get("model") == qwen.MODEL:
+            return
         key = (nct, digest, index)
         with self.lock:
-            self.entries[key] = {"rows": result["rows"]}
+            self.entries[key] = {"rows": result["rows"], "model":result.get("model","")}
             self.entries.move_to_end(key)
             if len(self.entries) > 128:
                 self.entries.popitem(last=False)
@@ -237,24 +241,28 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local_host() or self.headers.get("Origin") != "http://" + self.headers.get("Host", ""):
             return self.reply(403, {"error": "Откройте приложение по локальному адресу."})
-        if self.path not in {"/api/search", "/api/qwen", "/api/report"}:
+        if self.path not in {"/api/search", "/api/qwen", "/api/report", "/api/report-draft"}:
             return self.reply(404, {"error": "Команда не найдена."})
         try:
             size = int(self.headers.get("Content-Length") or 0)
-            limit = 2_000_000 if self.path == "/api/report" else 8192
+            limit = 2_000_000 if self.path in {"/api/report", "/api/report-draft"} else 8192
             if not 1 <= size <= limit or self.headers.get_content_type() != "application/json":
                 raise ValueError("Ожидаются параметры поиска в JSON.")
             args = json.loads(self.rfile.read(size))
             if not isinstance(args, dict):
                 raise ValueError("Ожидается объект JSON.")
             drafts = getattr(self.server, "drafts", None)
+            if self.path == "/api/report-draft":
+                result = report_draft.draft(self.server.database, args, ROOT / "review/demo-studies.zip",
+                                            drafts.for_report() if drafts else None)
+                return self.reply(200, result)
             if self.path == "/api/report":
                 html = clinical_report.build(self.server.database, args, ROOT / "review/demo-studies.zip",
                                              drafts.for_report() if drafts else None)
                 return self.reply(200, html.encode("utf-8"), "text/html; charset=utf-8")
             if self.path == "/api/qwen":
                 measure, index = endpoint_for_analysis(self.server.database, args)
-                result = qwen.analyze(measure, index)
+                result = qwen.analyze(measure, index, args.get("model", qwen.MODEL))
                 if drafts is not None:
                     drafts.store(args["nct"], args["hash"], index, result)
                 return self.reply(200, result)

@@ -8,6 +8,7 @@ from http.client import HTTPConnection, HTTPException
 from threading import BoundedSemaphore
 
 MODEL = "qwen3:4b"
+REPORT_MODEL = "qwen3:14b"
 PORT = 11434
 SLOT = BoundedSemaphore(1)
 FIELDS = {
@@ -140,7 +141,9 @@ def validate_answer(reply, source, index):
     return rows
 
 
-def analyze(measure, index):
+def analyze(measure, index, model=MODEL):
+    if model not in (MODEL, REPORT_MODEL):
+        raise ValueError("Выберите Qwen 4B или 14B.")
     keys = {field for _, fields in FIELDS.values() for field in fields}
     source = {k: measure[k] for k in sorted(keys) if isinstance(measure.get(k), str) and measure[k].strip()}
     if not source:
@@ -148,18 +151,25 @@ def analyze(measure, index):
     document = json.dumps(source, ensure_ascii=False)
     if len(document.encode("utf-8")) > 12000:
         raise ValueError("Текст конечной точки слишком велик для этого локального режима.")
-    payload = {"model": MODEL, "stream": False, "think": False,
+    payload = {"model": model, "stream": False, "think": False,
                "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 1400},
                "format": response_schema(),
                "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": document}]}
+    answer = chat_json(payload)
+    return {"model": model, "rows": validate_answer(answer, source, index), "source": source}
+
+
+def chat_json(payload):
+    model = payload["model"]
+    timeout = 600 if model == REPORT_MODEL else 180
     if not SLOT.acquire(blocking=False):
-        raise ModelError("Модель занята предыдущим разбором. Повторите запрос позже.")
+        raise ModelError("Модель занята предыдущим запросом. Повторите после его завершения.")
     try:
-        with closing(HTTPConnection("127.0.0.1", PORT, timeout=180)) as conn:
+        with closing(HTTPConnection("127.0.0.1", PORT, timeout=timeout)) as conn:
             conn.request("POST", "/api/chat", json.dumps(payload).encode(), {"Content-Type": "application/json"})
             response = conn.getresponse()
             if response.status == 404:
-                raise ModelError("Модель не найдена. Выполните ollama pull " + MODEL + ".")
+                raise ModelError("Модель не найдена. Выполните ollama pull " + model + ".")
             if response.status != 200:
                 raise ModelError(f"Ollama вернул HTTP {response.status}. Проверьте запуск модели и доступную память.")
             raw = response.read(262145)
@@ -167,11 +177,12 @@ def analyze(measure, index):
             raise ModelError("Ответ Ollama превышает допустимый размер.")
         result = json.loads(raw)
         if result.get("done") is not True or result.get("done_reason") == "length":
-            raise ModelError("Ответ модели прерван. Попробуйте снова.")
-        rows = validate_answer(json.loads(result["message"]["content"]), source, index)
-        return {"model": MODEL, "rows": rows, "source": source}
+            raise ModelError("Ответ модели прерван. Выберите более короткий фрагмент и повторите.")
+        if result.get("model", model) != model:
+            raise ModelError("Ollama вернул ответ другой модели.")
+        return json.loads(result["message"]["content"])
     except (socket.timeout, TimeoutError) as exc:
-        raise ModelError("Ollama не успел ответить за 3 минуты.") from exc
+        raise ModelError(f"Ollama не успел ответить за {timeout // 60} мин.") from exc
     except (OSError, HTTPException) as exc:
         raise ModelError("Нет связи с Ollama на этом компьютере. Откройте приложение Ollama или запустите ollama serve.") from exc
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
