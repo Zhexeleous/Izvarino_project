@@ -33,60 +33,45 @@ def sample_request():
 
 
 def empty_answer():
-    return {name: {"field": "", "quote": "", "ru": ""} for name in qwen.FIELDS}
+    return {name: {"field": "", "quote": "", "en": ""} for name in qwen.FIELDS}
 
 
 class QwenTests(unittest.TestCase):
     def test_quotes_bound_to_field_and_endpoint(self):
         fields = {"title": "Test endpoint", "timeFrame": "At 6 weeks"}
         answer = empty_answer()
-        answer["time"].update(field="timeFrame", quote="At 6 weeks", ru="Через 6 недель")
-        answer["endpoint"].update(field="title", quote="6 weeks", ru="Через 6 недель")
+        answer["time"].update(field="timeFrame", quote="At 6 weeks", en="At 6 weeks")
+        answer["endpoint"].update(field="title", quote="6 weeks", en="At 6 weeks")
         rows = qwen.validate_answer(answer, fields, 4)
         self.assertEqual([r["status"] for r in rows], ["unverified", "missing", "missing", "quoted"])
         self.assertTrue(rows[3]["path"].endswith("[4].timeFrame"))
-        answer["time"]["ru"] = "Через 9 недель"
+        answer["time"]["en"] = "At 9 weeks"
         self.assertEqual(qwen.validate_answer(answer, fields, 4)[3]["status"], "unverified")
         with self.assertRaises(qwen.ModelError):
             qwen.validate_answer({}, fields, 4)
 
-    def test_oncology_translations_from_reported_endpoint(self):
-        entries = {
-            "endpoint": ("Confirmed ORR was defined as the percentage of participants with a confirmed "
-                         "complete response (CR) or partial response (PR) per RECIST v.1.1.", "ORR"),
-            "method": ("CR was defined as disappearance of all target lesions.", "целевых очагов"),
-            "population": ("The full analysis set (FAS) included all participants who received any amount "
-                           "of study drug.", "в любой дозе"),
-            "time": ("From the first dose of study treatment until the first documented CR or PR or new "
-                     "anticancer therapies or death, whichever occurred first (maximum up to 8.3 months)", "8,3 мес."),
-        }
-        fields = {"description": entries["endpoint"][0] + " " + entries["method"][0],
-                  "populationDescription": entries["population"][0], "timeFrame": entries["time"][0]}
+    def test_english_endpoint_includes_exact_source(self):
+        quote = "CR was defined as disappearance of all target lesions."
         answer = empty_answer()
-        for name, (quote, _) in entries.items():
-            field = {"endpoint": "description", "method": "description", "population": "populationDescription",
-                     "time": "timeFrame"}[name]
-            answer[name].update(field=field, quote=quote, ru="Целевые лезвия")
-        for row, (quote, expected) in zip(qwen.validate_answer(answer, fields, 0), entries.values()):
-            self.assertEqual(row["translation"], "template")
-            self.assertEqual(row["quote"], quote)
-            self.assertIn(expected, row["text"])
-        self.assertIn("12 мес.", qwen.standard_translation(entries["time"][0].replace("8.3", "12")))
+        answer["method"].update(field="description", quote=quote, en="CR meant all target lesions disappeared.")
+        row = qwen.validate_answer(answer, {"description":quote}, 1)[1]
+        self.assertEqual(row["text"], answer["method"]["en"])
+        self.assertEqual(row["quote"], quote)
+        self.assertIn("English", qwen.PROMPT)
 
     def test_qualifiers_are_not_removed_by_templates(self):
         sentence = "CR was defined as disappearance of all target lesions"
         field = sentence + " except for a previously irradiated lesion."
         answer = empty_answer()
-        answer["method"].update(field="description", quote=sentence, ru="Пример (CR).")
+        answer["method"].update(field="description", quote=sentence, en="A complete response (CR).")
         row = qwen.validate_answer(answer, {"description": field}, 1)[1]
         self.assertEqual(row["status"], "unverified")
         self.assertNotIn("text", row)
-        self.assertIsNone(qwen.standard_translation(field))
 
     def test_original_is_visible_when_timing_or_cohort_quote_is_incomplete(self):
         answer = empty_answer()
         fields = {"timeFrame": "From 2 to 8 weeks", "populationDescription": "Only patients with a prior response."}
-        answer["time"].update(field="timeFrame", quote="8 weeks", ru="8 недель")
+        answer["time"].update(field="timeFrame", quote="8 weeks", en="8 weeks")
         for row, value in zip(qwen.validate_answer(answer, fields, 1)[2:],
                               (fields["populationDescription"], fields["timeFrame"])):
             self.assertEqual(row["status"], "unverified")
@@ -94,16 +79,15 @@ class QwenTests(unittest.TestCase):
             self.assertNotIn("text", row)
 
     def test_model_drafts_keep_numbers_and_original_abbreviations(self):
-        for quote, ru, expected in [
-            ("ORR at 8.3 months", "Частота объективного ответа (ORR) через 8,3 месяца", True),
-            ("ORR at 8.3 months", "Частота объективного ответа (ОРР) через 8,3 месяца", False),
-            ("At 2 and 8 weeks", "На 8-й неделе", False),
-            ("Up to 8.3 months", "До 8,3 недели", False),
-            ("Target lesions evaluated", "Оценивали целевые лезвия", False),
-            ("After 8 weeks", "After 8 weeks", False),
+        for quote, en, expected in [
+            ("ORR at 8.3 months", "ORR measured at 8.3 months", True),
+            ("ORR at 8.3 months", "Response measured at 8.3 months", False),
+            ("At 2 and 8 weeks", "At 8 weeks", False),
+            ("Up to 8.3 months", "Up to 8.3 weeks", False),
+            ("After 8 weeks", "Через 8 недель", False),
         ]:
-            with self.subTest(ru=ru):
-                self.assertEqual(qwen.translation_consistent(quote, ru), expected)
+            with self.subTest(en=en):
+                self.assertEqual(qwen.explanation_consistent(quote, en), expected)
 
     def test_missing_wrong_snapshot_future_index_rejected_before_inference(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -128,7 +112,7 @@ class QwenTests(unittest.TestCase):
                 self.end_headers()
                 response = empty_answer()
                 response["time"].update(field="timeFrame", quote="6 weeks post-randomization",
-                                        ru="Через 6 недель после рандомизации")
+                                        en="6 weeks post-randomization")
                 self.wfile.write(json.dumps({"done": True, "message":{"content":json.dumps(response)}}).encode())
 
         with tempfile.TemporaryDirectory() as temp, local_server(Stub) as model, patch.object(qwen,"PORT",model.server_port), local_server(review_app.ReviewHandler,Path(temp)/"missing.sqlite3") as radar:

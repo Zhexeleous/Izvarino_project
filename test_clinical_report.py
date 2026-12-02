@@ -110,7 +110,7 @@ class ClinicalReportTests(unittest.TestCase):
                     "Prior treatment with either:\n  Chemotherapy or\n  another investigational agent.")
         protocol = report.Field({"eligibilityModule": {"eligibilityCriteria": criteria}})
         section = report.cohort(report.Evidence("NCT00000001"), protocol)
-        row = re.search(r'<tr><td[^>]*>Предшествующая химиотерапия</td>(.*?)</tr>', section).group(1)
+        row = re.search(r'<tr><td[^>]*>Предшествующая химиотерапия</td>(.*?)</tr>', section, re.S).group(1)
         self.assertIn('href="#NCT00000001-cohort-1">Критерии исключения', row)
         self.assertNotIn("Критерии включения", row)
         self.assertIn(criteria[criteria.index("Exclusion Criteria:"):], section)

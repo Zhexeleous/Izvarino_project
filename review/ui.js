@@ -234,23 +234,37 @@
     return html.replace('<script id="fin-state" type="application/json">null</script>',
       () => '<script id="fin-state" type="application/json">' + encoded + '</script>');
   }
-  function updatePreview(html) {
+  function reportBlob(html) {
+    return URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"}));
+  }
+  function updatePreview(html, focus) {
     reportHTML = html;
     if (reportURL) URL.revokeObjectURL(reportURL);
-    reportURL = URL.createObjectURL(new Blob([withFinance(html)], {type:"text/html;charset=utf-8"}));
-    el("report-frame").src = el("save-report").href = reportURL;
+    if (savedReportURL) URL.revokeObjectURL(savedReportURL);
+    const clean = withFinance(html);
+    savedReportURL = reportBlob(clean);
+    const end = clean.lastIndexOf("</body>");
+    const code = "(" + window.RadarCohortPreview.toString() + ")(" + JSON.stringify(focus || "").replace(/</g,"\\u003c") + ");";
+    reportURL = reportBlob(clean.slice(0,end) + "<script>" + code + "</script>" + clean.slice(end));
+    el("report-frame").src = reportURL;
+    el("save-report").href = savedReportURL;
   }
   window.addEventListener("message", event => {
-    const data = event.data;
-    if (event.source === el("report-frame").contentWindow && event.origin === "null" &&
-        reportURL && data?.type === "radar-finance-state" && data.report === reportURL)
-      financeState = data.state;
+    const data = event.data, frame = el("report-frame");
+    if (event.source !== frame.contentWindow || event.origin !== "null" || !reportURL || data?.report !== reportURL) return;
+    if (data.type === "radar-finance-state") financeState = data.state;
+    if (data.type === "radar-cohort") {
+      const sourceURL = reportURL;
+      drafts.cohortAction(data.action, data.nct, data.group, (message,busy) => {
+        if (reportURL === sourceURL) frame.contentWindow.postMessage({type:"radar-cohort-status",
+          nct:data.nct, report:reportURL, message, busy}, "*");
+      });
+    }
   });
   el("save-report").onclick = () => {
     if (!financeState || !reportHTML) return;
-    const html = withFinance(reportHTML);
     if (savedReportURL) URL.revokeObjectURL(savedReportURL);
-    savedReportURL = URL.createObjectURL(new Blob([html], {type:"text/html;charset=utf-8"}));
+    savedReportURL = reportBlob(withFinance(reportHTML));
     el("save-report").href = savedReportURL;
   };
   el("report-dialog").onclose = () => {

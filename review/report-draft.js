@@ -4,7 +4,8 @@ window.RadarDrafts = function ({api, load, store, updatePreview}) {
   const el = id => document.getElementById(id);
   const scopeSelect = el("draft-scope"), groupSelect = el("draft-group");
   const pending = new Map(), scopes = new Map();
-  let doc, report, request;
+  let doc, report, request, cohortRequest;
+  const cohortScopes = [];
   function add(parent, tag, text) {
     const node = parent.ownerDocument.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -16,6 +17,10 @@ window.RadarDrafts = function ({api, load, store, updatePreview}) {
   function close() {
     request?.abort();
     request = null;
+    cohortRequest?.abort();
+    cohortRequest = null;
+    cohortScopes.length = 0;
+
     doc = report = null;
     scopes.clear();
     el("draft-panel").hidden = true;
@@ -44,13 +49,21 @@ window.RadarDrafts = function ({api, load, store, updatePreview}) {
         scopes.set(key, scope);
         scopeSelect.add(new Option(study.nct + " · " + title, key));
         paintAccepted(scope);
+        if (name === "cohort") {
+          cohortScopes.push(scope);
+          scope.tableKey = "cohort.en.manual.v1." + key;
+          scope.groups = JSON.parse(part.querySelector(".cohort-source-index").dataset.groups || "[]");
+          scope.table = load(scope.tableKey, null);
+          if (!matchesScope(scope.table, scope)) scope.table = null;
+          paintTable(scope);
+        }
       }
     }
     el("draft-panel").hidden = false;
     selectScope();
     refreshPreview();
   }
-  function refreshPreview() { updatePreview("<!doctype html>\n" + doc.documentElement.outerHTML); }
+  function refreshPreview(focus) { updatePreview("<!doctype html>\n" + doc.documentElement.outerHTML, focus); }
   function paintAccepted(scope) {
     scope.part.querySelector(".approved-draft")?.remove();
     if (!scope.accepted?.length) return;
@@ -63,13 +76,119 @@ window.RadarDrafts = function ({api, load, store, updatePreview}) {
       const text = add(box, "p", row.text);
       text.style.whiteSpace = "pre-wrap";
       const notes = add(box, "details");
-      add(notes, "summary", "Источники абзаца");
+      add(notes, "summary", "Показать оригинал");
       for (const ref of row.citations) {
-        const source = Array.from(scope.sources.values()).find(s => s.path === ref.path && s.value.includes(ref.quote));
+        const candidate = scope.sources.get(ref.anchor);
+        const source = candidate?.path === ref.path && candidate.value.includes(ref.quote) ? candidate :
+          Array.from(scope.sources.values()).find(s => s.path === ref.path && s.value.includes(ref.quote));
         if (source) add(notes, "a", ref.path).href = "#" + source.anchor;
         else add(notes, "small", ref.path);
         add(notes, "blockquote", ref.quote);
       }
+    }
+  }
+  function matchesScope(table, scope) {
+    const matchesSource = c => {
+      const field = scope.sources.get(c?.anchor);
+      return field && field.path === c.path && typeof c.quote === "string" && c.quote.trim() && field.value.includes(c.quote);
+    };
+    return table?.model === "qwen3:14b" && table.language === "en" &&
+      (scope.groups.length ? scope.groups.includes(table.group) : !table.group) &&
+      table.study?.nct === scope.study.nct && table.study.hash === scope.study.hash &&
+      (!table.reviewed || (Array.isArray(table.reviewed) && table.reviewed.every(matchesSource))) &&
+      Array.isArray(table.rows) && table.rows.length === 8 && table.rows.every(row =>
+        row && ["supported", "review", "missing"].includes(row.status) &&
+        typeof row.answer === "string" && Array.isArray(row.citations) &&
+        (row.status !== "supported" || row.citations.length > 0) &&
+        row.citations.every(matchesSource));
+  }
+  function drawTable(parent, data, scope) {
+    const table = add(parent, "table");
+    const header = add(add(table, "thead"), "tr");
+    for (const label of ["Параметр", "Условия участия по протоколу"]) add(header, "th", label).scope = "col";
+    const body = add(table, "tbody");
+    for (const row of data.rows) {
+      const tr = add(body, "tr");
+      add(tr, "th", row.label).scope = "row";
+      const cell = add(tr, "td");
+      if (row.status === "review") {
+        const first = row.citations[0];
+        if (first) {
+          add(cell, "small", "Выбранный фрагмент · " + first.label);
+          add(cell, "p", first.quote).lang = "en";
+        } else {
+          add(cell, "p", "Подтверждённое условие не найдено.");
+        }
+      } else {
+        for (const paragraph of row.answer.split(/\n\s*\n/)) {
+          add(cell, "p", paragraph).lang = "en";
+        }
+      }
+      const details = add(cell, "details");
+      if (row.citations.length) {
+        add(details, "summary", "Показать оригинал");
+        for (const ref of row.citations) {
+          add(details, "small", ref.label);
+          add(details, "blockquote", ref.quote);
+          add(details, "a", ref.path).href = "#" + ref.anchor;
+        }
+      } else {
+        add(details, "summary", "Посмотреть проверенные поля");
+        if (!scope.sources.size) add(details, "p", "В этом снимке нет текста для разбора когорты.");
+        const reviewed = data.group ? (data.reviewed || []).map(c => ({...c, value:c.quote})) : scope.sources.values();
+        for (const source of reviewed) {
+          add(details, "a", source.path).href = "#" + source.anchor;
+          add(details, "blockquote", source.value);
+        }
+      }
+    }
+  }
+  function paintTable(scope) {
+    scope.part.querySelector(".cohort-reviewed")?.remove();
+    const index = scope.part.querySelector(".cohort-source-index");
+    if (index) index.hidden = !!scope.table;
+    if (!scope.table) return;
+    const box = add(scope.part, "section");
+    box.className = "cohort-reviewed";
+    scope.part.querySelector("h3").after(box);
+    add(box, "small", "Условия отбора · черновик Qwen 14B");
+    box.dataset.group = scope.table.group || "";
+    if (scope.table.group) add(box, "h4", scope.table.group);
+    const count = scope.table.rows.filter(row => row.status === "review").length;
+    if (count) add(box, "p", "Строк для сверки: " + count + ". В них показан выбранный фрагмент протокола, если он найден. Его применимость нужно проверить.");
+    drawTable(box, scope.table, scope);
+  }
+  async function cohortAction(action, nct, group, notify) {
+    const scope = cohortScopes.find(s => s.study.nct === nct);
+    if (!scope) return;
+    if (action === "cancel") {
+      if (cohortRequest?.study === nct) {
+        cohortRequest.abort();
+        cohortRequest = null;
+        notify("Разбор отменён.", false);
+      }
+      return;
+    }
+    if (action !== "generate" || (scope.groups.length ? !scope.groups.includes(group) : group !== "")) return;
+    if (cohortRequest) { notify("Идёт другой разбор. Дождитесь окончания или отмените его.", false); return; }
+    const task = new AbortController();
+    task.study = nct;
+    cohortRequest = task;
+    notify("Qwen читает критерии выбранной группы…", true);
+    try {
+      const table = await api("/api/cohort", {method:"POST", headers:{"Content-Type":"application/json"},
+        signal:task.signal, body:JSON.stringify({...report, studies:[scope.study], cohortGroup:group})});
+      if (task !== cohortRequest) return;
+      if (table.group !== group || !matchesScope(table, scope)) throw Error("Ответ относится к другой версии исследования или группе.");
+      scope.table = table;
+      const saved = store(scope.tableKey, table);
+      paintTable(scope);
+      refreshPreview(nct);
+      notify(saved ? "Таблица готова." : "Таблица готова. Для сохранения скачайте HTML.", false);
+    } catch (error) {
+      if (task === cohortRequest) notify(error.message, false);
+    } finally {
+      if (task === cohortRequest) cohortRequest = null;
     }
   }
   function fieldGroup(path) {
@@ -126,7 +245,7 @@ window.RadarDrafts = function ({api, load, store, updatePreview}) {
     const output = el("draft-output");
     output.replaceChildren();
     for (const [i,row] of (rows || []).entries()) {
-      const label = add(output, "label", "Абзац " + (i+1));
+      const label = add(output, "label", "Текст комментария · " + (i+1));
       const area = add(label, "textarea");
       area.value = row.text;
       area.rows = 4;
@@ -135,9 +254,11 @@ window.RadarDrafts = function ({api, load, store, updatePreview}) {
         pending.set(scope.key, edits);
         el("accept-draft").hidden = false;
       };
+      const originals = add(output, "details");
+      add(originals, "summary", "Показать оригинал");
       for (const ref of row.citations) {
-        add(output, "small", ref.path);
-        add(output, "blockquote", ref.quote);
+        add(originals, "small", ref.path);
+        add(originals, "blockquote", ref.quote);
       }
     }
     el("accept-draft").hidden = !pending.has(scope.key);
@@ -166,7 +287,8 @@ window.RadarDrafts = function ({api, load, store, updatePreview}) {
       if (request !== task) return;
       pending.set(scope.key, result.paragraphs);
       showEditor();
-      status("Сверьте группы, числа и выводы с цитатами. Текст можно отредактировать перед включением.");
+      status((result.omitted ? "Пропущено абзацев без подтверждения: " + result.omitted + ". " : "") +
+        "Сверьте выводы с оригиналами. Текст можно отредактировать перед включением.");
     } catch (error) {
       if (request === task) status(error.message);
     } finally {
@@ -194,5 +316,5 @@ window.RadarDrafts = function ({api, load, store, updatePreview}) {
     refreshPreview();
     status(saved ? "Текст убран из отчёта. Его можно включить снова." : "Текст убран в этой вкладке. Скачайте обновлённый HTML.");
   };
-  return {open,close};
+  return {open,close,cohortAction};
 };

@@ -124,15 +124,17 @@
               element(output, "strong", row.label);
               if (row.status === "quoted") {
                 element(output, "p", row.text);
-                element(output, "small", row.translation === "template" ? "Перевод по шаблону" : "Перевод Qwen · черновик");
+                element(output, "small", "Пояснение Qwen · черновик");
               } else if (row.quote) {
-                element(output, "p", "Перевод требует проверки. Ниже приведён оригинал.");
+                element(output, "p", "Формулировка требует проверки. Ниже приведён оригинал.");
               } else {
                 element(output, "p", row.status === "unverified" ? "Ответ не прошёл проверку по источнику." : "В выбранном тексте модель не нашла подтверждения.");
               }
               if (row.quote) {
-                element(output, "blockquote", row.quote);
-                element(output, "small", row.path);
+                const original = element(output, "details");
+                element(original, "summary", "Показать оригинал");
+                element(original, "blockquote", row.quote);
+                element(original, "small", row.path);
               }
             }
           } catch (err) {

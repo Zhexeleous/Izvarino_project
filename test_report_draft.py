@@ -33,8 +33,8 @@ class ReportDraftTests(unittest.TestCase):
 
     def test_exact_quote_and_model_routing(self):
         quote = self.field["value"]
-        with patch.object(qwen, "chat_json", return_value={"paragraphs":[{"text":"Черновик",
-                  "citations":[{"source":self.anchor, "quote":quote}]}]}) as chat:
+        with patch.object(qwen, "chat_json", return_value={"paragraphs":[{"text":"Draft",
+                  "citations":["E1"]}]}) as chat:
             result = self.call()
             self.assertEqual(chat.call_args.args[0]["model"], "qwen3:14b")
             self.assertEqual(result["paragraphs"][0]["citations"][0]["path"], self.field["path"])
@@ -57,23 +57,37 @@ class ReportDraftTests(unittest.TestCase):
             chat.assert_not_called()
 
     def test_publication_is_separate_and_case_specific(self):
-        with patch.object(qwen,"chat_json",return_value={"paragraphs":[{"text":"Раздел",
-                         "citations":[{"source":"P1","quote":"paired biopsies"}]}]}) as chat:
+        with patch.object(qwen,"chat_json",return_value={"paragraphs":[{"text":"Section",
+                         "citations":["E1"]}]}) as chat:
             result=self.call(sources=[],publication={"reference":"Paper, Table 2", "value":"Only paired biopsies."})
             document=json.loads(chat.call_args.args[0]["messages"][1]["content"])
             self.assertEqual(set(document["sources"]),{"P1"})
             self.assertIn("Paper, Table 2",result["paragraphs"][0]["citations"][0]["path"])
-            with self.assertRaises(qwen.ModelError):
-                self.call()
+            self.assertEqual(result["paragraphs"][0]["citations"][0]["anchor"], "P1")
+            self.assertEqual(result["paragraphs"][0]["citations"][0]["quote"], "Only paired biopsies.")
 
     def test_invalid_quotes_and_cutoff_do_not_produce_a_draft(self):
-        with patch.object(qwen, "chat_json",return_value={"paragraphs":[{"text":"Раздел",
+        with patch.object(qwen, "chat_json",return_value={"paragraphs":[{"text":"Section",
                   "citations":[{"source":self.anchor,"quote":"Content absent from that field."}]}]}):
             with self.assertRaises(qwen.ModelError):
                 self.call()
         with patch.object(qwen, "chat_json",side_effect=qwen.ModelError("Ответ модели прерван.")):
             with self.assertRaisesRegex(qwen.ModelError, "прерван"):
                 self.call()
+
+    def test_multiline_evidence_is_restored_and_other_valid_paragraph_survives(self):
+        def answer(payload):
+            packet = json.loads(payload["messages"][1]["content"])["sources"]
+            refs = packet["P1"]["excerpts"]
+            ref = next(k for k, v in refs.items() if "testosterone" in v)
+            return {"paragraphs": [{"text": "The protocol reports a threshold.", "citations": [ref]},
+                                   {"text": "Unsupported paragraph.", "citations": ["BAD"]}]}
+        criterion = "2. Serum testosterone <50 ng/dL;\n   retain the stated exception."
+        with patch.object(qwen, "chat_json", side_effect=answer):
+            result = self.call(publication={"reference":"Protocol","value":"1. Confirm histology.\n"+criterion})
+        self.assertEqual(result["omitted"], 1)
+        self.assertEqual(result["paragraphs"][0]["citations"],
+                         [{"anchor":"P1","path":"Публикация аналитика · Protocol","quote":criterion}])
 
     def test_small_endpoint_does_not_replace_large_endpoint_for_report(self):
         drafts=review_app.EndpointDrafts()

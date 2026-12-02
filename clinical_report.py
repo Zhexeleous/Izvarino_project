@@ -47,9 +47,9 @@ dt{font-weight:650}dd{margin:0 0 .65em;min-width:0}
 .ev{white-space:pre-wrap}
 body{overflow-wrap:break-word}
 small,.ev{word-break:normal}
-summary{cursor:pointer}details{margin:.7em 0}
+summary{cursor:pointer}details.module>summary{font-weight:600;color:#24534e;padding:.35rem 0}details.module[open]{border-left:2px solid #d6e4df;padding-left:.8rem}details{margin:.7em 0}
 nav{display:flex;gap:1em;flex-wrap:wrap}
-:target{scroll-margin-top:1rem;outline:2px solid #598984;outline-offset:2px}
+:target,.report-target{scroll-margin-top:1rem;outline:2px solid #598984;outline-offset:2px}
 .wrap,.records{margin:.7rem 0 1.5rem}
 table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.95rem}
 th,td{text-align:left;vertical-align:top;padding:.55rem .65rem;border-bottom:1px solid #cddad8}
@@ -137,10 +137,15 @@ class Evidence:
 
     def ledger(self):
         url = f"https://clinicaltrials.gov/study/{self.nct}"
-        entries = [f'<li id="{anchor}"><small><a href="{url}">ClinicalTrials.gov · {self.nct}</a> · {esc(path)}</small><div class="ev">{esc(raw)}</div></li>'
+        entries = [f'<li id="{anchor}"><small><a href="{url}" target="_blank" rel="noopener noreferrer">ClinicalTrials.gov · {self.nct}</a> · {esc(path)}</small><div class="ev">{esc(raw)}</div></li>'
                    for (path, raw), anchor in self.items.items()]
-        return (f'<details><summary>Источники значений · {self.nct}</summary><p><a href="{url}">ClinicalTrials.gov · '
-                f'{self.nct}</a>. Пути и дословные фрагменты сохранённого снимка:</p><ol>{"".join(entries)}</ol></details>')
+        pages = []
+        for start in range(0, len(entries), 100):
+            batch = entries[start:start+100]
+            page = f'<ol start="{start+1}">{"".join(batch)}</ol>'
+            pages.append(folded(f"Источники {start+1}–{start+len(batch)}", page) if len(entries) > 100 else page)
+        return (f'<details><summary>Источники значений · {self.nct}</summary><p><a href="{url}" target="_blank" rel="noopener noreferrer">ClinicalTrials.gov · '
+                f'{self.nct}</a>. Пути и дословные фрагменты сохранённого снимка:</p>{"".join(pages)}</details>')
 
 
 def table(headers, rows):
@@ -153,6 +158,10 @@ def table(headers, rows):
         cells = "".join(f'<td data-label="{esc(label)}">{value}</td>' for label, value in zip(headers, row))
         lines.append("<tr>" + cells + "</tr>")
     return f'<div class="wrap"><table{layout}><thead><tr>{headings}</tr></thead><tbody>{"".join(lines)}</tbody></table></div>'
+
+
+def folded(label, body):
+    return '<details class="module"><summary>' + esc(label) + '</summary>' + body + '</details>'
 
 
 def records(headers, rows):
@@ -241,6 +250,22 @@ def analyses(e, measure):
                   "Нижняя граница", "Верхняя граница", "p-value", "Метод", "Запись анализа"), out)
 
 
+# An unnumbered indication heading, e.g. "Prostate Cancer (Parts D and E - Completed):".
+PART_HEADING = re.compile(r"^[ \t]*(?P<label>[A-Za-z][^\n:]*?\(Parts? [^\n():]+\))[ \t]*:[ \t]*\r?$", re.M | re.I)
+
+
+def indication_blocks(text):
+    start, label = 0, ""
+    for match in PART_HEADING.finditer(text):
+        yield label, text[start:match.start()]
+        start, label = match.end(), match["label"].strip()
+    yield label, text[start:]
+
+
+def group_key(label):
+    return re.sub(r"[^a-z0-9]+", "", re.sub(r"\([A-Z]{2,}\) ", "", label).lower())
+
+
 def cohort(e, protocol):
     criteria = protocol.get("eligibilityModule").get("eligibilityCriteria")
     blocks = []
@@ -264,14 +289,30 @@ def cohort(e, protocol):
             blocks.append((label, field, field.value))
     rows = []
     for parameter, pattern in FIELDS.items():
-        links = [f'<a href="#{e.nct}-cohort-{i}">{esc(label)}</a>'
-                 for i, (label, _, passage) in enumerate(blocks) if re.search(pattern, passage, re.I)]
+        links = []
+        for i, (label, _, passage) in enumerate(blocks):
+            if not re.search(pattern, passage, re.I):
+                continue
+            # Keep continuation lines and exceptions together; the link opens the full section.
+            excerpts = [part.strip() for part in re.split(r"\n\s*\n", passage)
+                        if re.search(pattern, part, re.I)]
+            preview = excerpts[0] if excerpts else passage.strip()
+            links.append(f'<details><summary><a href="#{e.nct}-cohort-{i}">{esc(label)}</a></summary>'
+                         f'<div class="ev">{esc(preview)}</div></details>')
         rows.append([esc(parameter), "<br>".join(links) or "Информация не найдена в проверенных полях."])
-    body.append("<p>Ссылки ведут к полному фрагменту с условиями отбора. "
+    groups = {}
+    for _, field, passage in blocks:
+        if field.path == criteria.path:
+            for label, _ in indication_blocks(passage):
+                if label:
+                    groups.setdefault(group_key(label), label)
+    body.append(f'<div class="cohort-source-index" data-groups="{escape(json.dumps(list(groups.values())), quote=True)}">')
+    body.append("<p>Раскройте пункт для чтения оригинала. Ссылка открывает полный раздел. "
                 "Фактические характеристики участников приведены в разделе 5, если они опубликованы.</p>")
     body.append(table(("Параметр", "Где упомянут в протоколе"), rows))
+    body.append("</div>")
     for i, (label, field, passage) in enumerate(blocks):
-        body.append(f'<section id="{e.nct}-cohort-{i}"><h4>{esc(label)}</h4>{e.fact(field,passage)}</section>')
+        body.append(f'<details id="{e.nct}-cohort-{i}"><summary>{esc(label)}</summary>{e.fact(field,passage)}</details>')
     return "".join(body)
 
 
@@ -291,8 +332,8 @@ def treatments(e, protocol):
         "ACTIVE_COMPARATOR","PLACEBO_COMPARATOR","SHAM_COMPARATOR","NO_INTERVENTION"}]
     return ("<h3>3. Схемы лечения и контроль</h3>"
             + (f"<p>Перечислено групп в протоколе: {len(arms)}.</p>" if arms else "")
-            + records(("Группа", "Роль по протоколу", "Вмешательства", "Схема, доза, путь, частота и длительность по описанию"), rows)
-            + records(("Название", "Тип", "Группы по реестру", "Описание вмешательства", "Другие названия"), regimens)
+            + folded(f"Схемы по группам ({len(rows)})", records(("Группа", "Роль по протоколу", "Вмешательства", "Схема, доза, путь, частота и длительность по описанию"), rows))
+            + folded(f"Вмешательства ({len(regimens)})", records(("Название", "Тип", "Группы по реестру", "Описание вмешательства", "Другие названия"), regimens))
             + "<h4>Контрольные группы по обозначению в протоколе</h4>"
             + records(("Группа","Тип","Вмешательства","Описание"),comparators)
             + "<h4>Монотерапия и комбинированная терапия</h4>"
@@ -307,14 +348,16 @@ def outcomes(e, protocol, results, posted, translations):
         for node in planned.items(key):
             titles.append((node.get("measure"), "Протокол"))
             listed.append([label, e.fact(node.get("measure")), e.fact(node.get("timeFrame")), e.fact(node.get("description"))])
-    out = ["<h3>4. Клинические доказательства</h3><h4>Конечные точки по протоколу</h4>",
-           records(("Тип", "Конечная точка", "Срок", "Описание"), listed), "<h4>Опубликованные результаты</h4>"]
+    out = ["<h3>4. Клинические доказательства</h3>",
+           folded(f"Конечные точки по протоколу ({len(listed)})", records(("Тип", "Конечная точка", "Срок", "Описание"), listed)), "<h4>Опубликованные результаты</h4>"]
     measures = results.get("outcomeMeasuresModule").items("outcomeMeasures")
     if not measures:
         out.append("<p>"+posted+"</p><p>Таблицы численных результатов по конечным точкам: "+MISSING+".</p>")
+    if measures:
+        out.append(f'<details class="module"><summary>Результаты по конечным точкам ({len(measures)})</summary>')
     for index, m in enumerate(measures):
         titles.append((m.get("title"), "Раздел результатов"))
-        out.append("<h4>"+e.fact(m.get("type"))+" · "+e.fact(m.get("title"))+"</h4>")
+        out.append('<details class="module"><summary>'+e.fact(m.get("type"))+" · "+e.fact(m.get("title"))+"</summary>")
         out.append(facts(e, m, (("description", "Описание"), ("populationDescription", "Популяция анализа"),
                                 ("timeFrame", "Срок оценки"), ("unitOfMeasure", "Единицы результата"),
                                 ("paramType", "Статистика"), ("dispersionType", "Тип разброса или интервала"),
@@ -328,25 +371,27 @@ def outcomes(e, protocol, results, posted, translations):
             out.append("<p>Межгрупповые оценки, ДИ и p-value: "+MISSING+".</p>")
         if index in translations:
             model = esc(translations[index].get("model", ""))
-            out.append(f"<details open><summary>Разбор конечной точки · перевод {model}</summary><dl>")
+            out.append(f"<details open><summary>Разбор конечной точки · {model}</summary><dl>")
             for row in translations[index]["rows"]:
                 out.append("<dt>"+esc(row["label"])+"</dt>")
                 if row.get("quote") and row.get("path"):
                     field = m.get(row["path"].rsplit(".", 1)[-1])
                     if field.path == row["path"] and isinstance(field.value, str) and row["quote"] in field.value:
-                        translated = "Перевод требует проверки."
+                        translated = "Формулировка требует проверки."
                         if row.get("text"):
-                            origin = "шаблон" if row.get("translation") == "template" else "черновик Qwen"
-                            translated = esc(row["text"]) + " · " + origin
-                        out.append("<dd>"+translated+"<br>"+e.fact(field,row["quote"])+"</dd>")
+                            translated = esc(row["text"]) + " · черновик Qwen"
+                        out.append("<dd>"+translated+"<details><summary>Показать оригинал</summary>"+e.fact(field,row["quote"])+"</details></dd>")
                         continue
                 out.append("<dd>"+MISSING+"</dd>")
             out.append("</dl></details>")
+        out.append("</details>")
+    if measures:
+        out.append("</details>")
     lookup = []
     for label, regex in INDICATORS.items():
         matches = [esc(scope)+" · "+e.fact(f) for f,scope in titles if isinstance(f.value,str) and re.search(regex,f.value,re.I)]
         lookup.append([esc(label), "<br>".join(matches) or "Информация не найдена в названиях конечных точек."])
-    out += ["<h4>Указатель запрошенных показателей</h4>", table(("Показатель", "Где упомянут"),lookup)]
+    out.append(folded("Указатель запрошенных показателей", table(("Показатель", "Где упомянут"),lookup)))
     descriptions = [m.get(k) for m in measures for k in ("title", "description", "timeFrame")]
     descriptions += [protocol.get("descriptionModule").get("detailedDescription")]
     out.append(mentions(e, descriptions, {"Медиана наблюдения":r"median.{0,45}follow.up|follow.up.{0,45}median"}))
@@ -359,17 +404,20 @@ def safety(e, results):
     rows = [[e.fact(g.get(k)) for k in ("id","title","description","deathsNumAffected","deathsNumAtRisk",
               "seriousNumAffected","seriousNumAtRisk","otherNumAffected","otherNumAtRisk")] for g in groups]
     out = ["<h4>Безопасность</h4>", facts(e, module, (("timeFrame","Период сбора"),("frequencyThreshold","Порог регистрации в таблице"))),
-           records(("ID","Группа","Описание","Смертей","N под риском смерти","Участников с серьёзными НЯ","N под риском",
-                  "Участников с другими НЯ","N под риском"),rows)]
+           folded(f"Сводка безопасности по группам ({len(rows)})", records(("ID","Группа","Описание","Смертей","N под риском смерти","Участников с серьёзными НЯ","N под риском",
+                  "Участников с другими НЯ","N под риском"),rows))]
     terms = []
     for key, label in (("seriousEvents","Серьёзные НЯ"),("otherEvents","Прочие НЯ")):
-        rows = []
+        event_blocks = []
         for event in module.items(key):
+            rows = []
             terms.append(event.get("term"))
             for stat in event.items("stats"):
                 rows.append([e.fact(event.get("term")),group_names(e,groups,stat.get("groupId")),
                              e.fact(stat.get("numEvents")),e.fact(stat.get("numAffected")),e.fact(stat.get("numAtRisk"))])
-        out.append("<details><summary>"+label+"</summary>"+table(("Событие","Группа","Событий","Участников","N под риском"),rows)+"</details>")
+            event_blocks.append(folded(event.get("term").value or "Событие без названия",
+                                       table(("Событие","Группа","Событий","Участников","N под риском"),rows)))
+        out.append(folded(f"{label} ({len(event_blocks)})", "".join(event_blocks) or MISSING))
     flow = results.get("participantFlowModule")
     out.append(mentions(e,terms+[m.get("title") for m in results.get("outcomeMeasuresModule").items("outcomeMeasures")],
                         {"Степень тяжести НЯ (дословное обозначение)":r"\bgrades?\s*(?:[≥>]=?\s*)?(?:[34]\b|III\b|IV\b)"}))
@@ -381,8 +429,8 @@ def safety(e, results):
                     withdrawals.append([e.fact(period.get("title")), e.fact(reason.get("type")),
                                         group_names(e,flow.items("groups"),group.get("groupId")),
                                         e.fact(group.get("numSubjects")), e.fact(group.get("comment"))])
-    out.append("<h4>Выбывание участников с упоминанием НЯ в причине</h4>"
-               + table(("Период", "Причина по реестру", "Группа", "Участников", "Комментарий"), withdrawals))
+    out.append(folded("Выбывание участников с упоминанием НЯ в причине",
+                      table(("Период", "Причина по реестру", "Группа", "Участников", "Комментарий"), withdrawals)))
     discontinuations = [m.get("title") for m in results.get("outcomeMeasuresModule").items("outcomeMeasures")]
     out.append(mentions(e,discontinuations,{"Прекращение терапии из-за НЯ (названия конечных точек)":
                 r"(?:discontinu|withdraw|cessation|stopp).*(?:adverse|toxic|side.effect)|(?:adverse|toxic|side.effect).*(?:discontinu|withdraw|cessation|stopp)"}))
@@ -396,7 +444,7 @@ def reliability(e, protocol, results, history, posted):
            facts(e,status,(("lastUpdatePostDateStruct","Последнее опубликованное обновление"),
                            ("resultsFirstPostDateStruct","Первая публикация результатов в реестре"))),
            '<p>Локальные версии с датой публикации до конца среза: '+esc("; ".join(history) or "не указано")
-           +f'. <a href="https://clinicaltrials.gov/study/{e.nct}?tab=history">История карточки в реестре</a>.</p>',
+           +f'. <a href="https://clinicaltrials.gov/study/{e.nct}?tab=history" target="_blank" rel="noopener noreferrer">История карточки в реестре</a>.</p>',
            "<h4>Движение участников и причины выбывания</h4>", e.fact(flow.get("preAssignmentDetails"))]
     rows = []
     for p in flow.items("periods"):
@@ -406,21 +454,26 @@ def reliability(e, protocol, results, history, posted):
                     rows.append([e.fact(p.get("title")),e.fact(category.get("type")),
                                  group_names(e,flow.items("groups"),n.get("groupId")),e.fact(n.get("numSubjects")),
                                  e.fact(n.get("numUnits")),e.fact(n.get("comment"))])
-    out.append(table(("Период","Этап или причина выбытия","Группа","Участников","Других единиц","Комментарий"),rows))
+    out.append(folded(f"Этапы и выбывание по группам ({len(rows)} строк)",
+                      table(("Период","Этап или причина выбытия","Группа","Участников","Других единиц","Комментарий"),rows)))
     baseline = results.get("baselineCharacteristicsModule")
     out.append("<h4>Исходные характеристики по группам</h4>"+e.fact(baseline.get("populationDescription")))
     if not baseline.items("measures"):
         out.append("<p>"+MISSING+"</p>")
+    if baseline.items("measures"):
+        out.append('<details class="module"><summary>Характеристики участников по показателям</summary>')
     for m in baseline.items("measures"):
         out.append("<details><summary>"+e.fact(m.get("title"))+"</summary>"
                    +facts(e,m,(("description","Описание"),("paramType","Статистика"),("dispersionType","Разброс"),("unitOfMeasure","Единицы")))
                    +values_table(e,m,baseline.items("groups"),baseline)+"</details>")
+    if baseline.items("measures"):
+        out.append("</details>")
     out.append("<h4>Научные публикации</h4><p>Библиографические ссылки из карточки. Принадлежность результатов "
                "и дата публикации относительно среза требуют отдельной проверки. PubMed и FDA отдельно не опрашивались.</p>")
     refs = []
     for ref in protocol.get("referencesModule").items("references"):
         pmid = str(ref.get("pmid").value or "")
-        url = f'<a href="https://pubmed.ncbi.nlm.nih.gov/{pmid}/">PubMed</a>' if re.fullmatch(r"[0-9]+",pmid) else MISSING
+        url = f'<a href="https://pubmed.ncbi.nlm.nih.gov/{pmid}/" target="_blank" rel="noopener noreferrer">PubMed</a>' if re.fullmatch(r"[0-9]+",pmid) else MISSING
         refs.append([e.fact(ref.get("type")),e.fact(ref.get("citation")),e.fact(ref.get("pmid")),url])
     out.append(records(("Тип ссылки в карточке","Библиографическая запись","PMID","Ссылка"),refs))
     checked = (
@@ -581,4 +634,5 @@ def build(database, args, demo_path, translations=None, section_sources=None):
             + ('<p>Исходники недоступны для части подборки. Связь с кандидатом не проверена: '
                + esc(", ".join(unavailable)) + '.</p>' if unavailable else '')
             + '<nav>'+nav+'<a href="#finance">Потребность и выручка в РФ</a></nav>'+''.join(sections)
-            + finance_section(name, end, finance_studies)+'</main></html>')
+            + finance_section(name, end, finance_studies)+'</main><script data-report-nav>'
+            + (FINANCE_ASSETS / "report-nav.js").read_text(encoding="utf-8") + '</script></html>')
