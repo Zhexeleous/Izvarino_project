@@ -8,6 +8,7 @@ from html import escape
 from pathlib import Path
 from zipfile import ZipFile
 
+import regulatory
 import radar
 
 MISSING = '<span class="missing">не указано</span>'
@@ -469,7 +470,7 @@ def reliability(e, protocol, results, history, posted):
     if baseline.items("measures"):
         out.append("</details>")
     out.append("<h4>Научные публикации</h4><p>Библиографические ссылки из карточки. Принадлежность результатов "
-               "и дата публикации относительно среза требуют отдельной проверки. PubMed и FDA отдельно не опрашивались.</p>")
+               "и дата публикации относительно среза требуют отдельной проверки. PubMed отдельно не опрашивался.</p>")
     refs = []
     for ref in protocol.get("referencesModule").items("references"):
         pmid = str(ref.get("pmid").value or "")
@@ -555,7 +556,7 @@ def finance_section(name, end, studies):
             + '<script data-finance="ui">' + asset("finance-ui.js") + '</script>')
 
 
-def build(database, args, demo_path, translations=None, section_sources=None):
+def build(database, args, demo_path, translations=None, section_sources=None, fda_loader=None, catalog_options=None):
     name, kind = args.get("name"), args.get("kind")
     refs = args.get("studies")
     if not isinstance(name,str) or not name.strip() or not isinstance(kind,str) or kind not in radar.PRODUCT_TYPES:
@@ -569,6 +570,7 @@ def build(database, args, demo_path, translations=None, section_sources=None):
     if not all(isinstance(d,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}",d) for d in (start,end)) or date.fromisoformat(start)>date.fromisoformat(end):
         raise ValueError("Некорректные границы среза.")
     seen, sections, finance_studies = set(), [], []
+    fda_studies = []
     with ExitStack() as stack:
         db = None
         if database.exists():
@@ -610,6 +612,9 @@ def build(database, args, demo_path, translations=None, section_sources=None):
             entries = protocol.get("armsInterventionsModule",{}).get("interventions",[])
             if not any(x.get("name","").strip()==name and x.get("type")==kind for x in entries):
                 raise ValueError(f"{nct}: название или тип продукта расходится с исходным снимком.")
+            aliases = [alias for item in entries if (item.get("name", "").strip(), item.get("type")) == (name, kind)
+                       for alias in (item.get("otherNames") or [])]
+            fda_studies.append((nct, digest, name, kind, aliases, end))
             groups = protocol.get("armsInterventionsModule", {}).get("armGroups") or []
             arm_names = [label for item in entries if (item.get("name", "").strip(), item.get("type")) == (name, kind)
                          for label, _ in radar.intervention_groups(item, groups) if label]
@@ -621,7 +626,14 @@ def build(database, args, demo_path, translations=None, section_sources=None):
                 history.append(version)
             sections.append(study_section(record,digest,history,(translations or {}).get((nct,digest),{}),end,
                                           (name, kind), section_sources))
-    nav = "".join(f'<a href="#{r["nct"]}">{r["nct"]}</a>' for r in refs)
+    nav = ""
+    for index, (nct, *rest) in enumerate(fda_studies):
+        nav += f'<a href="#{nct}">{nct}</a>'
+        if fda_loader is not None:
+            sections[index] += fda_loader.section(nct, *rest)
+            nav += f'<a href="#fda-{nct}">FDA · {nct}</a>' 
+    aliases = [alias for _, _, _, _, study_aliases, _ in fda_studies for alias in study_aliases]
+    product_nav, product_sections = regulatory.sections(catalog_options or {}, name, aliases, end)
     return ('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="referrer" content="no-referrer"><title>Клинический отчёт · '+esc(name)+'</title><style>'+CSS+
             (FINANCE_ASSETS / "finance.css").read_text(encoding="utf-8")+
@@ -633,6 +645,6 @@ def build(database, args, demo_path, translations=None, section_sources=None):
             'Статус «не оценивался» требует прямого указания в источнике. Стрелка рядом со значением ведёт к исходному полю.</p>'
             + ('<p>Исходники недоступны для части подборки. Связь с кандидатом не проверена: '
                + esc(", ".join(unavailable)) + '.</p>' if unavailable else '')
-            + '<nav>'+nav+'<a href="#finance">Потребность и выручка в РФ</a></nav>'+''.join(sections)
-            + finance_section(name, end, finance_studies)+'</main><script data-report-nav>'
+            + '<nav>'+nav+product_nav+'<a href="#finance">Потребность и выручка в РФ</a></nav>'+''.join(sections)
+            + product_sections + finance_section(name, end, finance_studies)+'</main><script data-report-nav>'
             + (FINANCE_ASSETS / "report-nav.js").read_text(encoding="utf-8") + '</script></html>')

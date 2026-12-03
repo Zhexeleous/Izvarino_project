@@ -29,6 +29,11 @@
         </details>
         <div id="study-body">
           <label class="control" for="product">Вмешательство</label><select id="product"></select>
+          <div id="fda-option">
+            <label><input id="include-fda" type="checkbox"> FDA · публикации об исследовании</label>
+            <label><input id="include-drugs-fda" type="checkbox"> Drugs@FDA · решения и документы по препарату</label>
+            <label><input id="include-purple-book" type="checkbox"> Purple Book · лицензии биопрепаратов</label>
+          </div>
           <button id="build-report" class="primary" type="button">Составить клинический отчёт</button>
           <div id="facts"></div>
           <details id="algorithm"><summary>Показать вывод радара</summary><p id="algorithm-text"></p></details>

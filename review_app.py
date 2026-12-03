@@ -20,6 +20,8 @@ import qwen
 import clinical_report
 import report_draft
 import cohort_review
+import fda
+import regulatory
 
 
 ROOT = Path(__file__).resolve().parent
@@ -267,8 +269,16 @@ class ReviewHandler(BaseHTTPRequestHandler):
                                                 drafts.for_report() if drafts else None)
                 return self.reply(200, result)
             if self.path == "/api/report":
+                online = args.get("includeFDA", False)
+                if not isinstance(online, bool):
+                    raise ValueError("Некорректный режим загрузки FDA.")
+                catalog_options = {key: args.get(key, False) for key in regulatory.SOURCES}
+                if not all(isinstance(value, bool) for value in catalog_options.values()):
+                    raise ValueError("Некорректный выбор реестров препарата.")
+                loader = fda.ReportFDA(self.server.database, online)
                 html = clinical_report.build(self.server.database, args, ROOT / "review/demo-studies.zip",
-                                             drafts.for_report() if drafts else None)
+                                             drafts.for_report() if drafts else None, fda_loader=loader,
+                                             catalog_options=catalog_options)
                 return self.reply(200, html.encode("utf-8"), "text/html; charset=utf-8")
             if self.path == "/api/qwen":
                 measure, index = endpoint_for_analysis(self.server.database, args)

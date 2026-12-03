@@ -219,6 +219,7 @@
     product = p;
     el("product").value = p.id;
     el("build-report").hidden = !["DRUG", "BIOLOGICAL", "GENETIC", "COMBINATION_PRODUCT"].includes(p.kind);
+    el("fda-option").hidden = el("build-report").hidden;
     showFacts();
     el("algorithm").open = false;
     el("algorithm-text").textContent = p.reason;
@@ -295,10 +296,13 @@
                     unavailable:dataset.unavailable};
     const request = new AbortController();
     reportRequest = request;
-    message("report-status","Составляется отчёт по сохранённым снимкам…");
+    const includeFDA = el("include-fda").checked;
+    const includeDrugsFDA = el("include-drugs-fda").checked;
+    const includePurpleBook = el("include-purple-book").checked;
+    message("report-status", (includeFDA || includeDrugsFDA || includePurpleBook) ? "Загружаются сведения из выбранных источников FDA…" : "Составляется отчёт по сохранённым снимкам…");
     try {
       const res = await fetch("/api/report", {method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify(params), signal:request.signal});
+        body:JSON.stringify({...params, includeFDA, includeDrugsFDA, includePurpleBook}), signal:request.signal});
       if (!res.ok) throw new Error((await res.json()).error || "Не удалось составить отчёт.");
       const data = await res.blob();
       const html = await data.text();
