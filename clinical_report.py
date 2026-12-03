@@ -8,6 +8,7 @@ from html import escape
 from pathlib import Path
 from zipfile import ZipFile
 
+import brs
 import regulatory
 import radar
 
@@ -358,7 +359,7 @@ def outcomes(e, protocol, results, posted, translations):
         out.append(f'<details class="module"><summary>Результаты по конечным точкам ({len(measures)})</summary>')
     for index, m in enumerate(measures):
         titles.append((m.get("title"), "Раздел результатов"))
-        out.append('<details class="module"><summary>'+e.fact(m.get("type"))+" · "+e.fact(m.get("title"))+"</summary>")
+        out.append(f'<details class="module" id="{e.nct}-outcome-{index}"><summary>'+e.fact(m.get("type"))+" · "+e.fact(m.get("title"))+"</summary>")
         out.append(facts(e, m, (("description", "Описание"), ("populationDescription", "Популяция анализа"),
                                 ("timeFrame", "Срок оценки"), ("unitOfMeasure", "Единицы результата"),
                                 ("paramType", "Статистика"), ("dispersionType", "Тип разброса или интервала"),
@@ -531,7 +532,7 @@ def study_section(record, digest, history, translations, end, selected=None, sec
              ("treatment", treatments(e,p)), ("outcomes", outcomes(e,p,result,posted,translations)),
              ("safety", safety(e,result)), ("quality", reliability(e,p,result,history,posted))]
     for key, body in parts:
-        content.append(f'<div data-report-section="{key}">{body}</div>')
+        content.append(f'<div id="{nct}-brs-{key}" data-report-section="{key}">{body}</div>')
         if section_sources is not None:
             cited = set(re.findall(r'class="cite" href="#([^"]+)"', body))
             section_sources[key] = {anchor: {"path": path, "value": raw}
@@ -571,6 +572,7 @@ def build(database, args, demo_path, translations=None, section_sources=None, fd
         raise ValueError("Некорректные границы среза.")
     seen, sections, finance_studies = set(), [], []
     fda_studies = []
+    brs_studies = []
     with ExitStack() as stack:
         db = None
         if database.exists():
@@ -618,6 +620,8 @@ def build(database, args, demo_path, translations=None, section_sources=None, fd
             groups = protocol.get("armsInterventionsModule", {}).get("armGroups") or []
             arm_names = [label for item in entries if (item.get("name", "").strip(), item.get("type")) == (name, kind)
                          for label, _ in radar.intervention_groups(item, groups) if label]
+            if section_sources is None:
+                brs_studies.append(brs.study_context(record, arm_names, end))
             finance_studies.append({"nct": nct,
                                    "conditions": protocol.get("conditionsModule", {}).get("conditions") or [],
                                    "arms": list(dict.fromkeys(arm_names))})
@@ -636,7 +640,7 @@ def build(database, args, demo_path, translations=None, section_sources=None, fd
     product_nav, product_sections = regulatory.sections(catalog_options or {}, name, aliases, end)
     return ('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="referrer" content="no-referrer"><title>Клинический отчёт · '+esc(name)+'</title><style>'+CSS+
-            (FINANCE_ASSETS / "finance.css").read_text(encoding="utf-8")+
+            (FINANCE_ASSETS / "finance.css").read_text(encoding="utf-8")+(FINANCE_ASSETS / "brs.css").read_text(encoding="utf-8")+
             '</style><main><p>Клинический отчёт · ИзвариноФарма</p><h1>'+esc(name)+'</h1><p>'+esc(kind)+
             ' · Срез '+esc(start)+' — '+esc(end)+' · Исследований: '+str(len(sections))+'</p>'
             '<p>Включены доступные карточки выбранной подборки с тем же названием и типом вмешательства. '
@@ -645,6 +649,6 @@ def build(database, args, demo_path, translations=None, section_sources=None, fd
             'Статус «не оценивался» требует прямого указания в источнике. Стрелка рядом со значением ведёт к исходному полю.</p>'
             + ('<p>Исходники недоступны для части подборки. Связь с кандидатом не проверена: '
                + esc(", ".join(unavailable)) + '.</p>' if unavailable else '')
-            + '<nav>'+nav+product_nav+'<a href="#finance">Потребность и выручка в РФ</a></nav>'+''.join(sections)
+            + '<nav>'+('<a href="#brs">БРС</a>' if brs_studies else '')+nav+product_nav+'<a href="#finance">Потребность и выручка в РФ</a></nav>'+(brs.section(name, end, brs_studies) if brs_studies else '')+''.join(sections)
             + product_sections + finance_section(name, end, finance_studies)+'</main><script data-report-nav>'
             + (FINANCE_ASSETS / "report-nav.js").read_text(encoding="utf-8") + '</script></html>')

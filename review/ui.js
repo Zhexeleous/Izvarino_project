@@ -229,7 +229,13 @@
   let reportRequest = null;
   let reportHTML = "", financeState = null, savedReportURL = null;
   const drafts = window.RadarDrafts({api, load, store, updatePreview});
-  function withFinance(html) {
+  let brsKey = "", brsState = null;
+  function withReportState(html) {
+    if (brsState) {
+      const encoded = JSON.stringify(brsState).replace(/</g,"\\u003c");
+      html = html.replace('<script id="brs-state" type="application/json">null</script>',
+        () => '<script id="brs-state" type="application/json">'+encoded+'</script>');
+    }
     if (!financeState) return html;
     const encoded = JSON.stringify(financeState).replace(/</g,"\\u003c");
     return html.replace('<script id="fin-state" type="application/json">null</script>',
@@ -242,7 +248,7 @@
     reportHTML = html;
     if (reportURL) URL.revokeObjectURL(reportURL);
     if (savedReportURL) URL.revokeObjectURL(savedReportURL);
-    const clean = withFinance(html);
+    const clean = withReportState(html);
     savedReportURL = reportBlob(clean);
     const end = clean.lastIndexOf("</body>");
     const code = "(" + window.RadarCohortPreview.toString() + ")(" + JSON.stringify(focus || "").replace(/</g,"\\u003c") + ");";
@@ -253,6 +259,11 @@
   window.addEventListener("message", event => {
     const data = event.data, frame = el("report-frame");
     if (event.source !== frame.contentWindow || event.origin !== "null" || !reportURL || data?.report !== reportURL) return;
+    if (data.type === "radar-brs-state") {
+      brsState = data.state;
+      if (brsKey && !store(brsKey,brsState)) message("report-status","Оценка БРС доступна в этом отчёте. Скачайте HTML для сохранения.");
+    }
+    if (data.type === "radar-brs-download") el("save-report").click();
     if (data.type === "radar-finance-state") financeState = data.state;
     if (data.type === "radar-cohort") {
       const sourceURL = reportURL;
@@ -263,9 +274,9 @@
     }
   });
   el("save-report").onclick = () => {
-    if (!financeState || !reportHTML) return;
+    if ((!brsState && !financeState) || !reportHTML) return;
     if (savedReportURL) URL.revokeObjectURL(savedReportURL);
-    savedReportURL = reportBlob(withFinance(reportHTML));
+    savedReportURL = reportBlob(withReportState(reportHTML));
     el("save-report").href = savedReportURL;
   };
   el("report-dialog").onclose = () => {
@@ -278,6 +289,7 @@
     reportURL = null;
     if (savedReportURL) URL.revokeObjectURL(savedReportURL);
     savedReportURL = null;
+    brsKey = ""; brsState = null;
     financeState = null;
     reportHTML = "";
   };
@@ -307,6 +319,8 @@
       const data = await res.blob();
       const html = await data.text();
       if (reportRequest !== request) return;
+      brsKey = "brs.1."+JSON.stringify([params.name,params.kind,params.end,params.studies]);
+      brsState = load(brsKey,null);
       drafts.open(html, params);
       save.download = "radar-" + selected.name.replace(/[^\p{L}\p{N}._-]+/gu,"-").slice(0,80) + "-" + params.end + ".html";
       frame.hidden = save.hidden = false;
