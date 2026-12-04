@@ -1,0 +1,27 @@
+#finance{margin-block:2.5rem 1rem}
+#finance [hidden]{display:none!important}
+#finance .fin-actions{display:flex;align-items:end;flex-wrap:wrap;gap:.7rem 1rem}
+#finance input,#finance select,#finance textarea,#finance button{font:inherit;line-height:1.35}
+#finance input,#finance select,#finance textarea{max-width:100%;width:100%;min-width:0;padding:.48rem .6rem;border:1px solid #8aa19e;border-radius:.3rem;color:#19313a;background:#fff}
+#finance button{background:#126259;color:white;border:0;border-radius:.32rem;cursor:pointer;padding:.62rem .9rem;font-weight:650}
+#finance .fin-zero{margin-top:.5rem;background:transparent;color:#126259;padding:.3rem 0;text-decoration:underline}
+#finance label{display:grid;gap:.28rem;font-weight:600;font-size:.94rem;min-width:0}
+#finance .fin-actions select{width:auto}
+#finance .fin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.8rem 1.2rem}
+#finance .fin-months{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:.6rem}
+#finance .fin-input{padding:.55rem 0 .65rem;min-width:0}
+#finance small{display:block;line-height:1.4}
+#finance .fin-source{font-size:.84rem;margin:.4rem 0 0}
+#finance .fin-source>summary{color:#315f5a}
+#finance .fin-source label{margin-top:.35rem;font-weight:500}
+#finance .fin-results{border-block:1px solid #a9c8c2;padding:.9rem 0;display:grid;gap:.85rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+#finance .fin-results dt{font-size:.86rem;color:#415b62}
+#finance .fin-results dd{font-size:1.35rem;font-weight:650;margin:0}
+#finance .fin-status{padding:.5rem .75rem;background:#f0f5f4}
+#finance .fin-table{font-variant-numeric:tabular-nums}
+#finance .fin-table td:not(:first-child){text-align:right}
+#finance .fin-table th{text-align:right}
+#finance .fin-table th:first-child{text-align:left}
+@media(max-width:52rem){#finance .fin-table td{display:flex;align-items:baseline;justify-content:space-between;gap:.8rem;text-align:right}
+ #finance .fin-table td::before{text-align:left}}
+@media print{#finance button{display:none}#finance .fin-source>summary{color:inherit}}

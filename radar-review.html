@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light"><meta name="referrer" content="no-referrer">
+  <title>Радар молекул · Исследования</title>
+  <link rel="stylesheet" href="review/ui.css">
+  <script src="review/sample.js" defer></script><script src="review/state.js" defer></script><script src="review/evidence.js" defer></script><script src="review/report-draft.js" defer></script><script src="review/cohort-preview.js" defer></script><script src="review/ui.js" defer></script>
+</head>
+<body>
+  <header class="mast"><div class="mast-in">
+    <span class="brand">Радар молекул</span><span class="project">ИзвариноФарма</span>
+    <button id="exchange-open" class="plain side">Подборки в JSON</button>
+  </div></header>
+  <main>
+    <div class="title-row"><h1>Клинические исследования</h1><button id="sets-open" class="secondary">Выбрать подборку</button></div>
+    <p id="round" class="round"></p>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+    <div id="workspace" class="workspace">
+      <aside><h2>Исследования</h2><div id="studies" class="studies"></div></aside>
+      <article id="study">
+        <div id="study-head"></div>
+        <details id="results-panel" hidden>
+          <summary>Клинические результаты по группам</summary>
+          <label id="endpoint-model-label" hidden>Модель для разбора конечных точек
+            <select id="endpoint-model"><option value="qwen3:4b">Qwen 4B · быстрее</option><option value="qwen3:14b">Qwen 14B</option></select>
+          </label>
+          <div id="results-content" aria-live="polite"></div>
+        </details>
+        <div id="study-body">
+          <label class="control" for="product">Вмешательство</label><select id="product"></select>
+          <div id="fda-option">
+            <label><input id="include-fda" type="checkbox"> FDA · публикации об исследовании</label>
+            <label><input id="include-drugs-fda" type="checkbox"> Drugs@FDA · решения и документы по препарату</label>
+            <label><input id="include-purple-book" type="checkbox"> Purple Book · лицензии биопрепаратов</label>
+          </div>
+          <button id="build-report" class="primary" type="button">Составить клинический отчёт</button>
+          <div id="facts"></div>
+          <details id="algorithm"><summary>Показать вывод радара</summary><p id="algorithm-text"></p></details>
+        </div>
+      </article>
+    </div>
+    <noscript>Включите JavaScript в браузере, чтобы открыть карточки и результаты.</noscript>
+  </main>
+
+  <dialog id="report-dialog" aria-labelledby="report-title" style="width:min(1000px,94vw);max-width:94vw">
+    <div class="dialog-title"><h2 id="report-title">Клинический отчёт</h2><button class="close plain" data-close>Закрыть</button></div>
+    <p id="report-status" role="status"></p>
+    <details id="draft-panel" hidden>
+      <summary>Аналитический комментарий к разделу</summary>
+      <p>Здесь можно написать и отредактировать отдельный комментарий для отчёта. Таблица когорты заполняется кнопкой в разделе 2.</p>
+      <label>Исследование и раздел<select id="draft-scope"></select></label>
+      <details id="draft-materials"><summary>Поля реестра для модели</summary>
+        <label>Подбор полей<select id="draft-group"></select></label>
+        <div id="draft-fields"></div>
+      </details>
+      <details id="draft-publication"><summary>Добавить фрагмент публикации</summary>
+        <label>Публикация и место в источнике<input id="draft-reference" placeholder="Например, DOI, таблица 1" maxlength="600"></label>
+        <label>Текст или таблица с заголовками и сносками<textarea id="draft-excerpt" rows="4"></textarea></label>
+      </details>
+      <p id="draft-size" class="note" role="status"></p>
+      <button id="generate-draft" class="secondary" type="button">Создать черновик с 14B</button>
+      <p id="draft-status" role="status" aria-live="polite"></p>
+      <div id="draft-output"></div>
+      <button id="accept-draft" class="primary" type="button" hidden>Включить проверенный текст в отчёт</button>
+      <button id="remove-draft" class="secondary" type="button" hidden>Убрать текст из отчёта</button>
+    </details>
+    <a id="save-report" hidden>Скачать отчёт в HTML</a>
+    <iframe id="report-frame" title="Предпросмотр клинического отчёта" sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox" hidden style="width:100%;height:65vh;border:1px solid #cddad8;margin-top:.7rem"></iframe>
+  </dialog>
+  <dialog id="sets-dialog"><div class="dialog-title"><h2>Подборки</h2><button class="close plain" data-close>Закрыть</button></div>
+    <div id="search-history" hidden>
+      <label>Последние поиски (до 10)<select id="set-choice"></select></label>
+      <button id="set-select" class="primary">Открыть подборку</button>
+    </div>
+    <details id="local-sets"><summary>Пример и сохранённые в браузере подборки</summary>
+      <label>Найти локальную копию<input id="local-filter" type="search" placeholder="Заболевание, дата или ID"></label>
+      <label>Локальная копия<select id="local-choice"></select></label>
+      <button id="open-local" class="secondary">Открыть локальную копию</button>
+    </details>
+    <p id="server-note" class="note">Для нового поиска откройте Start-Radar.command на Mac или Start-Radar.bat на Windows. Готовую подборку можно импортировать через «Подборки в JSON».</p>
+    <form id="new-search" hidden><h3>Новый поиск в ClinicalTrials.gov</h3>
+      <label>Заболевание на английском<input id="condition" value="prostate cancer" maxlength="300" required></label>
+      <div class="pair"><label>Обновления с<input id="date-from" type="date" value="2025-03-27" required></label>
+        <label>По<input id="date-to" type="date" value="2025-04-01" required></label></div>
+      <label>Фазы<select id="phases"><option value="early">I, I/II и II</option><option value="1">I</option><option value="1/2">I/II</option><option value="2">II</option><option value="2/3">II/III</option><option value="3">III</option></select></label>
+      <button id="search-btn" class="primary">Найти и открыть</button>
+    </form><p class="feedback" id="sets-msg" role="status"></p>
+  </dialog>
+  <dialog id="exchange-dialog"><div class="dialog-title"><h2>Подборки в JSON</h2><button class="close plain" data-close>Закрыть</button></div>
+    <p>Скачайте подборку с доступными таблицами результатов. Чтобы приложить таблицу из базы, откройте её в карточке перед экспортом. Коллега может открыть его в своей копии радара.</p>
+    <button class="primary" id="download">Скачать подборку</button>
+    <hr><label>Импортировать подборку<input id="upload" type="file" accept=".json,application/json"></label>
+    <p id="exchange-msg" class="feedback" role="status"></p>
+  </dialog>
+</body>
+</html>
